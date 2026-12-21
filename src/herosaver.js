@@ -481,7 +481,10 @@ window.saveTextures = () => {
   const saveTarget = (name, target) => {
     if (!target || !target.texture || seen.has(target.texture.uuid)) return
     seen.add(target.texture.uuid)
-    saveCanvasPNG(readTargetToCanvas(target), `${getName()}_${name}.png`)
+    const canvas = readTargetToCanvas(target)
+    // Match the exported look: the eye iris/sclera is generated, not stored.
+    if (name === 'colorAtlas') bakeEyes(canvas)
+    saveCanvasPNG(canvas, `${getName()}_${name}.png`)
   }
 
   const bake = getColorBake()
