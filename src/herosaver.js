@@ -302,13 +302,22 @@ window.saveObj = subdivisions => {
 // HeroForge's physical atlas stores R = roughness, G = metalness (see the
 // Physical fragment shader). glTF's metallicRoughness texture wants
 // G = roughness, B = metalness, so repack the channels.
+//
+// The atlas is sparse: parts that don't use it are left at (0, 0, 0), and a
+// literal roughness/metalness of 0 is a perfect mirror - that made everything
+// look wrong in Blender. Those texels get the shader's defaults instead
+// (roughness 0.8, metalness 0).
 const repackMetallicRoughness = canvas => {
   const ctx = canvas.getContext('2d')
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const d = image.data
   for (let i = 0; i < d.length; i += 4) {
-    const roughness = d[i]
-    const metalness = d[i + 1]
+    let roughness = d[i]
+    let metalness = d[i + 1]
+    if (roughness === 0 && metalness === 0 && d[i + 2] === 0) {
+      roughness = 204 // 0.8
+      metalness = 0
+    }
     d[i] = 255
     d[i + 1] = roughness
     d[i + 2] = metalness
