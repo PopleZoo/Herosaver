@@ -5,6 +5,7 @@ import { saveAs } from 'file-saver'
 import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
 import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
+import { exportGLBFromTriangles } from './glb-exporter'
 
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
@@ -231,13 +232,13 @@ const collectTriangles = group => {
     const geometry = mesh.geometry
     if (!geometry) return
 
-    // Map this part's 0..1 UVs into its rectangle of the shared atlas. The
-    // atlas PNG is read back from the render target bottom-up and written into
-    // the canvas top-down, so it is stored with v = 0 at the top row; OBJ and
-    // Blender address images from the bottom-left, hence the V flip.
+    // Map this part's 0..1 UVs into its rectangle of the shared atlas. Values
+    // are in the atlas's own UV space; the OBJ writer flips V for Blender's
+    // bottom-left image origin while glTF uses the top-left origin as-is (the
+    // saved atlas PNG is stored with v = 0 at the top row).
     if (!rects[mesh.name] && mesh.name) missingRects.add(mesh.name)
     const [ox, oy, sx, sy] = rects[mesh.name] || [0, 0, 1, 1]
-    const mapUV = (u, v) => [u * sx + ox, 1 - (v * sy + oy)]
+    const mapUV = (u, v) => [u * sx + ox, v * sy + oy]
     const readVec2 = (attr, i) => mapUV(attr.getX(i), attr.getY(i))
 
     if (geometry.attributes && geometry.attributes.position) {
@@ -296,6 +297,48 @@ window.saveObj = subdivisions => {
 
   const atlas = getColorAtlasTarget()
   if (atlas && atlas.texture) saveCanvasPNG(readTargetToCanvas(atlas), textureName)
+}
+
+// HeroForge's physical atlas stores R = roughness, G = metalness (see the
+// Physical fragment shader). glTF's metallicRoughness texture wants
+// G = roughness, B = metalness, so repack the channels.
+const repackMetallicRoughness = canvas => {
+  const ctx = canvas.getContext('2d')
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const d = image.data
+  for (let i = 0; i < d.length; i += 4) {
+    const roughness = d[i]
+    const metalness = d[i + 1]
+    d[i] = 255
+    d[i + 1] = roughness
+    d[i + 2] = metalness
+    d[i + 3] = 255
+  }
+  ctx.putImageData(image, 0, 0)
+  return canvas
+}
+
+// export character as GLB (glTF binary): same geometry and cube removal as the
+// OBJ, but with PBR material maps - base color and metallic/roughness - which
+// MTL cannot express. Single self-contained file with embedded PNGs.
+window.saveGlb = subdivisions => {
+  const base = getFileBase()
+  const group = process(character, subdivisions, !!character.data.mirroredPose)
+  const triangles = removeCubeTriangles(collectTriangles(group))
+
+  const images = {}
+  const colorTarget = getColorAtlasTarget()
+  if (colorTarget && colorTarget.texture) {
+    images.baseColor = readTargetToCanvas(colorTarget).toDataURL('image/png')
+  }
+
+  const bake = getColorBake()
+  const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
+  if (physicalTarget && physicalTarget.texture) {
+    images.metallicRoughness = repackMetallicRoughness(readTargetToCanvas(physicalTarget)).toDataURL('image/png')
+  }
+
+  saveAs(new Blob([exportGLBFromTriangles(triangles, { images, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}.glb`)
 }
 
 // pulls the colorBake atlases from the webgl renderer

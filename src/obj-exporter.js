@@ -22,12 +22,14 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
   }
 
   if (hasUVs) {
+    // V is flipped here: the atlas PNG is stored with v = 0 at the top row,
+    // while OBJ/Blender address images from the bottom-left.
     // Triangles without UVs get a placeholder so the vt indices stay aligned
     // with the vertex indices (both are 1-based corner counts).
     const noUV = [[0, 0], [0, 0], [0, 0]]
     for (const { uvs } of triangles) {
       for (const [u, v] of (uvs || noUV)) {
-        output += 'vt ' + u + ' ' + v + '\n'
+        output += 'vt ' + u + ' ' + (1 - v) + '\n'
       }
     }
   }

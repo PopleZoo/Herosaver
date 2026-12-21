@@ -32,6 +32,7 @@
   // removed (cube removal runs locally in the bundle, no external page needed).
   GM_registerMenuCommand('Herosaver: Save STL', () => run('saveCleanStl'))
   GM_registerMenuCommand('Herosaver: Save OBJ', () => run('saveObj'))
+  GM_registerMenuCommand('Herosaver: Save GLB', () => run('saveGlb'))
   GM_registerMenuCommand('Herosaver: Save JSON', () => run('saveJson'))
   GM_registerMenuCommand('Herosaver: Save Textures', () => run('saveTextures'))
 
@@ -84,6 +85,7 @@
     // "Save STL" runs the cube-removing export (saveCleanStl).
     panel.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
     panel.appendChild(makeBtn('Save OBJ', 'saveObj', false))
+    panel.appendChild(makeBtn('Save GLB', 'saveGlb', false))
     panel.appendChild(makeBtn('Save Textures', 'saveTextures', false))
     panel.appendChild(makeBtn('Save JSON', 'saveJson', false))
 

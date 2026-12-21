@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- "Save GLB" export (glTF binary, single file). Carries the base color atlas
+  and a metallic/roughness map repacked from HeroForge's physical atlas
+  (R = roughness, G = metalness → glTF G/B), which MTL cannot express. Vertices
+  are welded and normals smoothed across UV seams.
+
 ### Fixed
 - "Save OBJ" produced an OBJ with no materials in Blender. It was written from
   the STL triangle soup, which drops UVs and materials, and the writer only
