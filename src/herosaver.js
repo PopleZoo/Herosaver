@@ -5,7 +5,6 @@ import { saveAs } from 'file-saver'
 import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
 import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
-import { exportGLBFromTriangles } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
 
 // Marker so the console can tell which bundle is actually running
@@ -342,8 +341,8 @@ const collectTriangles = group => {
 
     // Map this part's 0..1 UVs into its rectangle of the shared atlas. Values
     // are in the atlas's own UV space; the OBJ writer flips V for Blender's
-    // bottom-left image origin while glTF uses the top-left origin as-is (the
-    // saved atlas PNG is stored with v = 0 at the top row).
+    // bottom-left image origin (the saved atlas PNG is stored with v = 0 at
+    // the top row).
     const rect = getMeshRect(mesh, rects)
     if (!rect && mesh.name) missingRects.add(mesh.name)
     const [ox, oy, sx, sy] = rect || [0, 0, 1, 1]
@@ -413,88 +412,6 @@ window.saveObj = subdivisions => {
     bakeEyes(canvas)
     saveCanvasPNG(canvas, textureName)
   }
-}
-
-// HeroForge's physical atlas stores R = roughness, G = metalness (see the
-// Physical fragment shader). glTF's metallicRoughness texture wants
-// G = roughness, B = metalness, so repack the channels.
-//
-// The atlas is sparse: parts that don't use it are left at (0, 0, 0), and a
-// literal roughness/metalness of 0 is a perfect mirror - that made everything
-// look wrong in Blender. Those texels get the shader's defaults instead
-// (roughness 0.8, metalness 0).
-const repackMetallicRoughness = canvas => {
-  const ctx = canvas.getContext('2d')
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  const d = image.data
-  for (let i = 0; i < d.length; i += 4) {
-    let roughness = d[i]
-    let metalness = d[i + 1]
-    if (roughness === 0 && metalness === 0 && d[i + 2] === 0) {
-      roughness = 204 // 0.8
-      metalness = 0
-    }
-    d[i] = 255
-    d[i + 1] = roughness
-    d[i + 2] = metalness
-    d[i + 3] = 255
-  }
-  ctx.putImageData(image, 0, 0)
-  return canvas
-}
-
-// Sheen lives in the physical atlas alpha channel (see the Physical fragment
-// shader). glTF core has no sheen, so it is exported as a grayscale
-// KHR_materials_sheen color texture, sRGB-encoded per the spec.
-const extractSheen = canvas => {
-  const src = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
-
-  const out = document.createElement('canvas')
-  out.width = canvas.width
-  out.height = canvas.height
-  const outCtx = out.getContext('2d')
-  const image = outCtx.createImageData(out.width, out.height)
-
-  const toSRGB = l => (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055)
-
-  for (let i = 0; i < src.data.length; i += 4) {
-    const sheen = Math.round(toSRGB(src.data[i + 3] / 255) * 255)
-    image.data[i] = sheen
-    image.data[i + 1] = sheen
-    image.data[i + 2] = sheen
-    image.data[i + 3] = 255
-  }
-
-  outCtx.putImageData(image, 0, 0)
-  return out
-}
-
-// export character as GLB (glTF binary): same geometry and cube removal as the
-// OBJ, but with PBR material maps - base color, metallic/roughness and sheen -
-// which MTL cannot express. Single self-contained file with embedded PNGs.
-window.saveGlb = subdivisions => {
-  const base = getFileBase()
-  const group = process(character, subdivisions, !!character.data.mirroredPose)
-  const triangles = removeCubeTriangles(collectTriangles(group))
-
-  const images = {}
-  const colorTarget = getColorAtlasTarget()
-  if (colorTarget && colorTarget.texture) {
-    const canvas = readTargetToCanvas(colorTarget)
-    bakeEyes(canvas)
-    images.baseColor = canvas.toDataURL('image/png')
-  }
-
-  const bake = getColorBake()
-  const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
-  if (physicalTarget && physicalTarget.texture) {
-    const physical = readTargetToCanvas(physicalTarget)
-    // Sheen must be read before the repack overwrites the alpha channel.
-    images.sheen = extractSheen(physical).toDataURL('image/png')
-    images.metallicRoughness = repackMetallicRoughness(physical).toDataURL('image/png')
-  }
-
-  saveAs(new Blob([exportGLBFromTriangles(triangles, { images, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}.glb`)
 }
 
 // pulls the colorBake atlases from the webgl renderer
