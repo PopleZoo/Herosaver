@@ -338,9 +338,35 @@ const repackMetallicRoughness = canvas => {
   return canvas
 }
 
+// Sheen lives in the physical atlas alpha channel (see the Physical fragment
+// shader). glTF core has no sheen, so it is exported as a grayscale
+// KHR_materials_sheen color texture, sRGB-encoded per the spec.
+const extractSheen = canvas => {
+  const src = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+
+  const out = document.createElement('canvas')
+  out.width = canvas.width
+  out.height = canvas.height
+  const outCtx = out.getContext('2d')
+  const image = outCtx.createImageData(out.width, out.height)
+
+  const toSRGB = l => (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055)
+
+  for (let i = 0; i < src.data.length; i += 4) {
+    const sheen = Math.round(toSRGB(src.data[i + 3] / 255) * 255)
+    image.data[i] = sheen
+    image.data[i + 1] = sheen
+    image.data[i + 2] = sheen
+    image.data[i + 3] = 255
+  }
+
+  outCtx.putImageData(image, 0, 0)
+  return out
+}
+
 // export character as GLB (glTF binary): same geometry and cube removal as the
-// OBJ, but with PBR material maps - base color and metallic/roughness - which
-// MTL cannot express. Single self-contained file with embedded PNGs.
+// OBJ, but with PBR material maps - base color, metallic/roughness and sheen -
+// which MTL cannot express. Single self-contained file with embedded PNGs.
 window.saveGlb = subdivisions => {
   const base = getFileBase()
   const group = process(character, subdivisions, !!character.data.mirroredPose)
@@ -355,7 +381,10 @@ window.saveGlb = subdivisions => {
   const bake = getColorBake()
   const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
   if (physicalTarget && physicalTarget.texture) {
-    images.metallicRoughness = repackMetallicRoughness(readTargetToCanvas(physicalTarget)).toDataURL('image/png')
+    const physical = readTargetToCanvas(physicalTarget)
+    // Sheen must be read before the repack overwrites the alpha channel.
+    images.sheen = extractSheen(physical).toDataURL('image/png')
+    images.metallicRoughness = repackMetallicRoughness(physical).toDataURL('image/png')
   }
 
   saveAs(new Blob([exportGLBFromTriangles(triangles, { images, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}.glb`)

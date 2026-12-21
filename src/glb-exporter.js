@@ -117,6 +117,20 @@ export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosav
     material.emissiveTexture = { index: addTexture(images.emissive) }
     material.emissiveFactor = [1, 1, 1]
   }
+  // Sheen is not part of core glTF; HeroForge's sheen (physical atlas alpha)
+  // goes into KHR_materials_sheen, which Blender imports into the Principled
+  // BSDF's sheen inputs.
+  const extensionsUsed = []
+  if (images.sheen) {
+    material.extensions = {
+      KHR_materials_sheen: {
+        sheenColorTexture: { index: addTexture(images.sheen) },
+        sheenColorFactor: [1, 1, 1],
+        sheenRoughnessFactor: 0.5
+      }
+    }
+    extensionsUsed.push('KHR_materials_sheen')
+  }
 
   const json = {
     asset: { version: '2.0', generator: 'Herosaver' },
@@ -146,6 +160,7 @@ export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosav
     json.textures = texturesJson
     json.images = imagesJson
   }
+  if (extensionsUsed.length) json.extensionsUsed = extensionsUsed
 
   // Assemble the GLB: header + JSON chunk + BIN chunk.
   const jsonBytes = new TextEncoder().encode(JSON.stringify(json))
