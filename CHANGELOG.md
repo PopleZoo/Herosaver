@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- The eye iris/sclera is baked into the atlas for OBJ and GLB exports. HeroForge
+  generates it procedurally from `irisAndDistanceTexture` + `scleraTexture` and
+  per-material color uniforms, so the atlas only held a flat eyeball; the export
+  now reproduces that logic (approximated limbus/sclera falloffs).
 - "Save GLB" export (glTF binary, single file). Carries the base color atlas,
   a metallic/roughness map repacked from HeroForge's physical atlas
   (R = roughness, G = metalness → glTF G/B) and the sheen map

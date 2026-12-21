@@ -32,4 +32,6 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 
 **Save OBJ** exports the model (cube removed) as OBJ + MTL + the baked color atlas PNG (`<name>_colorAtlas.png`). The OBJ keeps the character's UVs, and the MTL references the atlas, so importing the OBJ in Blender brings the model in with a textured material already assigned. Keep all three files in the same folder. If your browser asks to allow multiple downloads, accept it.
 
-**Save GLB** exports the model (cube removed) as a single `.glb` (glTF binary) with the base color atlas, a metallic/roughness map repacked from HeroForge's physical atlas, and the sheen map (`KHR_materials_sheen`) - so metals, plastic, flesh and cloth respond like they do in the app. Import it with File → Import → glTF. The procedural eye iris and alpha are not part of the atlas and are approximated.
+**Save GLB** exports the model (cube removed) as a single `.glb` (glTF binary) with the base color atlas, a metallic/roughness map repacked from HeroForge's physical atlas, and the sheen map (`KHR_materials_sheen`) - so metals, plastic, flesh and cloth respond like they do in the app. Import it with File → Import → glTF. Alpha/transparency is not carried.
+
+Both OBJ and GLB bake the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.

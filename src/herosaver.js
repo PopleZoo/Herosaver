@@ -6,6 +6,7 @@ import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
 import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
 import { exportGLBFromTriangles } from './glb-exporter'
+import { bakeEyesIntoAtlas } from './eye-baker'
 
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
@@ -205,6 +206,71 @@ const saveCanvasPNG = (canvas, name) => {
   }, 'image/png')
 }
 
+// Draw a live three.js texture to a canvas and return its RGBA pixels.
+const textureToImageData = texture => {
+  const img = texture && texture.image
+  if (!img || !img.width || !img.height) return null
+
+  const canvas = document.createElement('canvas')
+  canvas.width = img.width
+  canvas.height = img.height
+  const ctx = canvas.getContext('2d')
+  try {
+    ctx.drawImage(img, 0, 0)
+    return ctx.getImageData(0, 0, img.width, img.height)
+  } catch (e) {
+    return null
+  }
+}
+
+// The eye iris/sclera is generated at display time from HeroForge's own
+// textures and per-material uniforms (the atlas only holds a flat eyeball).
+// Bake the generated look into the eye rects so exports match the app.
+const bakeEyes = atlasCanvas => {
+  const { rects, width, height } = getAtlasLayout()
+  if (!width || !height) return
+
+  const eyes = []
+  character.traverse(mesh => {
+    const uniforms = mesh.material && mesh.material.uniforms
+    if (!uniforms || !uniforms.irisAndDistanceTexture || !uniforms.scleraTexture) return
+    const rect = rects[mesh.name]
+    if (!rect) return
+
+    const iris = textureToImageData(uniforms.irisAndDistanceTexture.value)
+    const sclera = textureToImageData(uniforms.scleraTexture.value)
+    if (!iris || !sclera) return
+
+    const num = (name, fallback) => {
+      const v = uniforms[name] && uniforms[name].value
+      return v === undefined || v === null ? fallback : v
+    }
+    const rgb = (name, fallback) => {
+      const v = num(name, null)
+      return v && v.toArray ? v.toArray() : (v || fallback)
+    }
+
+    eyes.push({
+      rect,
+      iris,
+      sclera,
+      uniforms: {
+        iris0: rgb('iris0', [0, 0, 0]),
+        iris1: rgb('iris1', [0.5, 0.5, 0.5]),
+        iris2: rgb('iris2', [1, 1, 1]),
+        pupil: rgb('pupil', [0, 0, 0]),
+        sclera0: rgb('sclera0', [0.6, 0, 0]),
+        sclera1: rgb('sclera1', [0.6, 0.4, 0.3]),
+        sclera2: rgb('sclera2', [0.65, 0.6, 0.5]),
+        irisSize: num('irisSize', 1),
+        irisRotate: num('irisRotate', 0)
+      }
+    })
+  })
+
+  if (eyes.length) bakeEyesIntoAtlas(atlasCanvas.getContext('2d'), width, height, eyes)
+}
+
 // Collect the processed character as world-space triangles that keep their
 // UVs (process() bakes positions but leaves the uv attribute untouched).
 const faceNormal = ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) => {
@@ -307,7 +373,11 @@ window.saveObj = subdivisions => {
   saveAs(new Blob([exportMTL({ materialName: 'herosaver', textureName })], { type: 'text/plain;charset=utf-8' }), mtlName)
 
   const atlas = getColorAtlasTarget()
-  if (atlas && atlas.texture) saveCanvasPNG(readTargetToCanvas(atlas), textureName)
+  if (atlas && atlas.texture) {
+    const canvas = readTargetToCanvas(atlas)
+    bakeEyes(canvas)
+    saveCanvasPNG(canvas, textureName)
+  }
 }
 
 // HeroForge's physical atlas stores R = roughness, G = metalness (see the
@@ -375,7 +445,9 @@ window.saveGlb = subdivisions => {
   const images = {}
   const colorTarget = getColorAtlasTarget()
   if (colorTarget && colorTarget.texture) {
-    images.baseColor = readTargetToCanvas(colorTarget).toDataURL('image/png')
+    const canvas = readTargetToCanvas(colorTarget)
+    bakeEyes(canvas)
+    images.baseColor = canvas.toDataURL('image/png')
   }
 
   const bake = getColorBake()
