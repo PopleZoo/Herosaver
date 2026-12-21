@@ -31,7 +31,7 @@
   // "Save STL" exports the model with the surrounding cube/shell automatically
   // removed (cube removal runs locally in the bundle, no external page needed).
   GM_registerMenuCommand('Herosaver: Save STL', () => run('saveCleanStl'))
-  GM_registerMenuCommand('Herosaver: Save OBJ (color groups)', () => run('saveObjByColor'))
+  GM_registerMenuCommand('Herosaver: Save GLB (color groups)', () => run('saveGlbByColor'))
   GM_registerMenuCommand('Herosaver: Save GLB', () => run('saveGlb'))
   GM_registerMenuCommand('Herosaver: Save JSON', () => run('saveJson'))
   GM_registerMenuCommand('Herosaver: Save Textures', () => run('saveTextures'))
@@ -110,7 +110,7 @@
 
     // "Save STL" runs the cube-removing export (saveCleanStl).
     body.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
-    body.appendChild(makeBtn('Save OBJ (colors)', 'saveObjByColor', false))
+    body.appendChild(makeBtn('Save GLB (colors)', 'saveGlbByColor', false))
     body.appendChild(makeBtn('Save GLB', 'saveGlb', false))
     body.appendChild(makeBtn('Save Textures', 'saveTextures', false))
     body.appendChild(makeBtn('Save JSON', 'saveJson', false))

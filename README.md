@@ -30,7 +30,7 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 **Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
 
-**Save OBJ (colors)** downloads a zip with the OBJ split into one material per baked color group, the MTL, the full atlas, and one PNG per color group (only that group's texels). Handy for assigning a different shader to each color family in Blender.
+**Save GLB (colors)** exports the model split into one material per baked color group (each with its own texture containing only that group's texels). Handy for assigning a different shader to each color family in Blender.
 
 **Save GLB** exports the model (cube removed) as a single `.glb` (glTF binary) with the base color atlas, a metallic/roughness map repacked from HeroForge's physical atlas, and the sheen map (`KHR_materials_sheen`) - so metals, plastic, flesh and cloth respond like they do in the app. Import it with File → Import → glTF. Alpha/transparency is not carried.
 

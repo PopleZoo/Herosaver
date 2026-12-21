@@ -4,10 +4,8 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { saveAs } from 'file-saver'
 import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
-import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
 import { exportGLBFromTriangles } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
-import { createZip } from './zip'
 
 // Marker so the console can tell which bundle is actually running
 // (GitHub's raw cache can serve a stale bundle for a few minutes).
@@ -595,23 +593,13 @@ const buildGroupTexture = (list, atlasPixels, width, height) => {
   return canvas
 }
 
-const dataURLToBytes = url => {
-  const bin = atob(url.split(',')[1])
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return bytes
-}
-
-// export character as OBJ split into color groups: every distinct (quantized)
-// baked color becomes its own material, so each color family can be swapped for
-// a custom shader in Blender (e.g. an Arcane-style painted material).
-// Downloads a zip: the OBJ, the MTL, the full atlas, and one PNG per color
-// group (only that group's texels, atlas-sized so the shared UVs line up).
+// export character as GLB split into color groups: every distinct (quantized)
+// baked color becomes its own material (and primitive), so each color family
+// can be swapped for a custom shader in Blender (e.g. an Arcane-style painted
+// material). Each group's texture only contains that group's texels.
 // `levels` is the number of quantization steps per channel (6 = 6 steps).
-window.saveObjByColor = (subdivisions, levels = 6) => {
+window.saveGlbByColor = (subdivisions, levels = 6) => {
   const base = getFileBase()
-  const objName = `${base}_colors.obj`
-  const mtlName = `${base}_colors.mtl`
 
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
@@ -654,22 +642,12 @@ window.saveObjByColor = (subdivisions, levels = 6) => {
   console.log(`[Herosaver] color groups: ${groups.size}`)
 
   const materials = []
-  const textureFiles = []
   for (const [name, { color, triangles: list }] of groups) {
-    const textureName = name + '.png'
-    materials.push({ name, color, texture: textureName })
     const texture = buildGroupTexture(list, atlasPixels, canvas.width, canvas.height)
-    textureFiles.push({ name: textureName, data: dataURLToBytes(texture.toDataURL('image/png')) })
+    materials.push({ name, color, image: texture.toDataURL('image/png') })
   }
 
-  const files = [
-    { name: objName, data: new TextEncoder().encode(exportOBJFromTriangles(triangles, { mtlName })) },
-    { name: mtlName, data: new TextEncoder().encode(exportMTL({ materials })) },
-    { name: `${base}_colorAtlas.png`, data: dataURLToBytes(canvas.toDataURL('image/png')) },
-    ...textureFiles
-  ]
-
-  saveAs(new Blob([createZip(files)], { type: 'application/zip' }), `${base}_colors.zip`)
+  saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_colors.glb`)
 }
 
 // pulls the colorBake atlases from the webgl renderer

@@ -15,10 +15,9 @@ All notable changes to this project are documented in this file.
   now reproduces that logic (approximated limbus/sclera falloffs).
 - Smoothed `vn` normals in the OBJ export, so Blender imports it smooth-shaded
   instead of flat.
-- "Save OBJ (colors)" export: splits the model into one material per quantized
-  baked color and downloads a zip with the OBJ, MTL, full atlas and one
-  atlas-sized PNG per color group, so each color family can get its own shader
-  in Blender.
+- "Save GLB (colors)" export: splits the model into one material per quantized
+  baked color (each with its own texture of just that group's texels), so each
+  color family can get its own shader in Blender.
 
 ### Removed
 - The plain "Save OBJ" export, in favor of GLB (which Blender imports with PBR

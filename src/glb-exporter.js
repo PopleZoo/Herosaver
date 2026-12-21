@@ -1,15 +1,19 @@
 // Minimal GLB (binary glTF 2.0) writer for the triangle list produced by
 // collectTriangles() in herosaver.js:
 //
-//   { vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
+//   { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
 //
-// glTF is used in addition to OBJ because it can carry PBR material maps
-// (base color + metallic/roughness) that MTL has no way to express. Textures
-// are embedded as PNG data URIs, so the exported .glb is a single file.
+// Two modes:
+//   - single material: pass `images` ({ baseColor, metallicRoughness, sheen })
+//   - one material per group: pass `materials` ([{ name, color?, image? }]) and
+//     every triangle's `material` picks its group. Each group becomes its own
+//     primitive (one Blender material slot per color).
 //
-// Corners sharing position + UV are welded into indexed vertices; normals are
-// smoothed across corners that share a position (so UV seams don't get a
-// shading seam), keeping hard edges where the mesh actually splits.
+// Textures are embedded as PNG data URIs, so the exported .glb is a single
+// file. Corners sharing position + UV are welded into indexed vertices;
+// normals are smoothed across corners that share a position (so UV seams
+// don't get a shading seam), keeping hard edges where the mesh actually
+// splits.
 
 const GLB_MAGIC = 0x46546c67 // 'glTF'
 const JSON_CHUNK = 0x4e4f534a
@@ -22,8 +26,9 @@ const ELEMENT_ARRAY_BUFFER = 34963
 
 const align4 = n => (n + 3) & ~3
 const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
+const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
 
-export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosaver' } = {}) => {
+export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
   // Smooth normals: sum every face normal into the positions it touches.
   const normalSum = new Map()
   for (const { vertices, normal } of triangles) {
@@ -34,47 +39,26 @@ export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosav
       if (acc) { acc[0] += n[0]; acc[1] += n[1]; acc[2] += n[2] } else normalSum.set(k, [n[0], n[1], n[2]])
     }
   }
-
-  // Weld corners by position + UV, referencing the smoothed normal.
-  const vertices = []
-  const lookup = new Map()
-  const indices = []
-  for (const { vertices: corners, uvs } of triangles) {
-    for (let i = 0; i < 3; i++) {
-      const p = corners[i]
-      const uv = uvs ? uvs[i] : [0, 0]
-      const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5)
-      let idx = lookup.get(k)
-      if (idx === undefined) {
-        idx = vertices.length
-        const n = normalSum.get(vecKey(p)) || [0, 1, 0]
-        const len = Math.hypot(n[0], n[1], n[2]) || 1
-        vertices.push({ p, uv, n: [n[0] / len, n[1] / len, n[2] / len] })
-        lookup.set(k, idx)
-      }
-      indices.push(idx)
-    }
+  const smoothNormal = p => {
+    const n = normalSum.get(vecKey(p)) || [0, 1, 0]
+    const len = Math.hypot(n[0], n[1], n[2]) || 1
+    return [n[0] / len, n[1] / len, n[2] / len]
   }
 
-  const count = vertices.length
-  const positions = new Float32Array(count * 3)
-  const normals = new Float32Array(count * 3)
-  const texcoords = new Float32Array(count * 2)
-  const min = [Infinity, Infinity, Infinity]
-  const max = [-Infinity, -Infinity, -Infinity]
-
-  vertices.forEach(({ p, uv, n }, i) => {
-    positions.set(p, i * 3)
-    normals.set(n, i * 3)
-    texcoords.set(uv, i * 2)
-    for (let k = 0; k < 3; k++) {
-      if (p[k] < min[k]) min[k] = p[k]
-      if (p[k] > max[k]) max[k] = p[k]
+  // Build the material groups.
+  let groups
+  if (materialSpecs) {
+    groups = materialSpecs.map(spec => ({ ...spec, triangles: [] }))
+    const byName = new Map(groups.map(g => [g.name, g]))
+    for (const t of triangles) {
+      const g = byName.get(t.material)
+      if (g) g.triangles.push(t)
     }
-  })
-  const indexArray = new Uint32Array(indices)
+  } else {
+    groups = [{ name, image: images.baseColor, metallicRoughness: images.metallicRoughness, sheen: images.sheen, triangles }]
+  }
 
-  // Binary chunk: positions, normals, uvs, indices (all naturally 4-aligned).
+  // Binary chunk.
   const bufferViews = []
   const chunks = []
   let offset = 0
@@ -85,51 +69,103 @@ export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosav
     offset = align4(offset + bytes.byteLength)
     return bufferViews.length - 1
   }
-  const viewPosition = addView(positions, ARRAY_BUFFER)
-  const viewNormal = addView(normals, ARRAY_BUFFER)
-  const viewTexcoord = addView(texcoords, ARRAY_BUFFER)
-  const viewIndex = addView(indexArray, ELEMENT_ARRAY_BUFFER)
-  const bufferLength = offset
 
-  // Textures / material.
+  const accessors = []
+  const addAccessor = (array, target, type, extra = {}) => {
+    const view = addView(array, target)
+    accessors.push({
+      bufferView: view,
+      componentType: FLOAT,
+      count: array.length / ITEM_SIZE[type],
+      type,
+      ...extra
+    })
+    return accessors.length - 1
+  }
+
+  const primitives = []
+  const materialsJson = []
   const imagesJson = []
   const texturesJson = []
+  const extensionsUsed = new Set()
+
   const addTexture = uri => {
     imagesJson.push({ uri })
     texturesJson.push({ source: imagesJson.length - 1, sampler: 0 })
     return texturesJson.length - 1
   }
 
-  const material = { name, doubleSided: true, pbrMetallicRoughness: {} }
-  if (images.baseColor) {
-    material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(images.baseColor) }
-  }
-  if (images.metallicRoughness) {
-    material.pbrMetallicRoughness.metallicRoughnessTexture = { index: addTexture(images.metallicRoughness) }
-    material.pbrMetallicRoughness.metallicFactor = 1
-    material.pbrMetallicRoughness.roughnessFactor = 1
-  } else {
-    material.pbrMetallicRoughness.metallicFactor = 0
-    material.pbrMetallicRoughness.roughnessFactor = 0.8
-  }
-  if (images.occlusion) material.occlusionTexture = { index: addTexture(images.occlusion) }
-  if (images.emissive) {
-    material.emissiveTexture = { index: addTexture(images.emissive) }
-    material.emissiveFactor = [1, 1, 1]
-  }
-  // Sheen is not part of core glTF; HeroForge's sheen (physical atlas alpha)
-  // goes into KHR_materials_sheen, which Blender imports into the Principled
-  // BSDF's sheen inputs.
-  const extensionsUsed = []
-  if (images.sheen) {
-    material.extensions = {
-      KHR_materials_sheen: {
-        sheenColorTexture: { index: addTexture(images.sheen) },
-        sheenColorFactor: [1, 1, 1],
-        sheenRoughnessFactor: 0.5
+  for (const group of groups) {
+    if (!group.triangles.length) continue
+
+    // Weld corners by position + UV.
+    const lookup = new Map()
+    const verts = []
+    const indices = []
+    for (const { vertices, uvs } of group.triangles) {
+      for (let i = 0; i < 3; i++) {
+        const p = vertices[i]
+        const uv = uvs ? uvs[i] : [0, 0]
+        const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5)
+        let idx = lookup.get(k)
+        if (idx === undefined) {
+          idx = verts.length
+          verts.push({ p, uv })
+          lookup.set(k, idx)
+        }
+        indices.push(idx)
       }
     }
-    extensionsUsed.push('KHR_materials_sheen')
+
+    const count = verts.length
+    const positions = new Float32Array(count * 3)
+    const normals = new Float32Array(count * 3)
+    const texcoords = new Float32Array(count * 2)
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    verts.forEach(({ p, uv }, i) => {
+      positions.set(p, i * 3)
+      normals.set(smoothNormal(p), i * 3)
+      texcoords.set(uv, i * 2)
+      for (let k = 0; k < 3; k++) {
+        if (p[k] < min[k]) min[k] = p[k]
+        if (p[k] > max[k]) max[k] = p[k]
+      }
+    })
+    const indexArray = new Uint32Array(indices)
+
+    const posAcc = addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max })
+    const nrmAcc = addAccessor(normals, ARRAY_BUFFER, 'VEC3')
+    const uvAcc = addAccessor(texcoords, ARRAY_BUFFER, 'VEC2')
+    const idxView = addView(indexArray, ELEMENT_ARRAY_BUFFER)
+    accessors.push({ bufferView: idxView, componentType: UINT32, count: indexArray.length, type: 'SCALAR' })
+    const idxAcc = accessors.length - 1
+
+    const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
+    if (group.image) material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(group.image) }
+    if (group.color) material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
+    if (group.metallicRoughness) {
+      material.pbrMetallicRoughness.metallicRoughnessTexture = { index: addTexture(group.metallicRoughness) }
+      material.pbrMetallicRoughness.metallicFactor = 1
+      material.pbrMetallicRoughness.roughnessFactor = 1
+    }
+    if (group.sheen) {
+      material.extensions = {
+        KHR_materials_sheen: {
+          sheenColorTexture: { index: addTexture(group.sheen) },
+          sheenColorFactor: [1, 1, 1],
+          sheenRoughnessFactor: 0.5
+        }
+      }
+      extensionsUsed.add('KHR_materials_sheen')
+    }
+    materialsJson.push(material)
+
+    primitives.push({
+      attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
+      indices: idxAcc,
+      material: materialsJson.length - 1
+    })
   }
 
   const json = {
@@ -137,35 +173,23 @@ export const exportGLBFromTriangles = (triangles, { images = {}, name = 'herosav
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, name }],
-    meshes: [{
-      name,
-      primitives: [{
-        attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
-        indices: 3,
-        material: 0
-      }]
-    }],
-    materials: [material],
-    buffers: [{ byteLength: bufferLength }],
+    meshes: [{ name, primitives }],
+    materials: materialsJson,
+    buffers: [{ byteLength: offset }],
     bufferViews,
-    accessors: [
-      { bufferView: viewPosition, componentType: FLOAT, count, type: 'VEC3', min, max },
-      { bufferView: viewNormal, componentType: FLOAT, count, type: 'VEC3' },
-      { bufferView: viewTexcoord, componentType: FLOAT, count, type: 'VEC2' },
-      { bufferView: viewIndex, componentType: UINT32, count: indexArray.length, type: 'SCALAR' }
-    ]
+    accessors
   }
   if (texturesJson.length) {
     json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }]
     json.textures = texturesJson
     json.images = imagesJson
   }
-  if (extensionsUsed.length) json.extensionsUsed = extensionsUsed
+  if (extensionsUsed.size) json.extensionsUsed = [...extensionsUsed]
 
   // Assemble the GLB: header + JSON chunk + BIN chunk.
   const jsonBytes = new TextEncoder().encode(JSON.stringify(json))
   const jsonLength = align4(jsonBytes.length)
-  const binLength = align4(bufferLength)
+  const binLength = align4(offset)
   const total = 12 + 8 + jsonLength + 8 + binLength
 
   const out = new Uint8Array(total)
