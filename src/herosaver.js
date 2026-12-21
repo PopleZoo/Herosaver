@@ -318,10 +318,9 @@ const faceNormal = ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) => {
 
 const collectTriangles = group => {
   const triangles = []
-  let partIndex = 0
 
-  const pushTriangle = (part, a, b, c, uva, uvb, uvc) => {
-    const triangle = { part, vertices: [a, b, c], normal: faceNormal(a, b, c) }
+  const pushTriangle = (a, b, c, uva, uvb, uvc) => {
+    const triangle = { vertices: [a, b, c], normal: faceNormal(a, b, c) }
     if (uva && uvb && uvc) triangle.uvs = [uva, uvb, uvc]
     triangles.push(triangle)
   }
@@ -339,10 +338,6 @@ const collectTriangles = group => {
   group.traverse(mesh => {
     const geometry = mesh.geometry
     if (!geometry) return
-
-    // Each part becomes its own named object in the OBJ, so overlapping
-    // parts can be hidden or removed individually in Blender.
-    const part = mesh.name || 'part_' + partIndex++
 
     // Map this part's 0..1 UVs into its rectangle of the shared atlas. Values
     // are in the atlas's own UV space; the OBJ writer flips V for Blender's
@@ -368,7 +363,6 @@ const collectTriangles = group => {
         const ib = index ? index.getX(i + 1) : i + 1
         const ic = index ? index.getX(i + 2) : i + 2
         pushTriangle(
-          part,
           readVec3(position, ia), readVec3(position, ib), readVec3(position, ic),
           uv ? readVec2(uv, ia) : null, uv ? readVec2(uv, ib) : null, uv ? readVec2(uv, ic) : null
         )
@@ -384,7 +378,6 @@ const collectTriangles = group => {
         const c = geometry.vertices[face.c]
         const uvs = uvFaces && uvFaces[fi]
         pushTriangle(
-          part,
           [a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z],
           uvs ? readFaceUV(uvs[0]) : null, uvs ? readFaceUV(uvs[1]) : null, uvs ? readFaceUV(uvs[2]) : null
         )
