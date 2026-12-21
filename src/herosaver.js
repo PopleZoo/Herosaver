@@ -163,19 +163,21 @@ const getColorAtlasTarget = () => {
 //   "1699999999999|4096|2048|face,0.5,0,0.25,0.5|chest,0,0.5,0.125,0.25|..."
 // mapping each mesh name to its atlas rectangle (offset + scale in UV space).
 // The first three entries are a timestamp and the atlas dimensions.
-const getAtlasRects = () => {
-  const rects = {}
+const getAtlasLayout = () => {
+  const layout = { rects: {}, width: 0, height: 0 }
   const bake = getColorBake()
   const keys = bake && bake.atlasBaker && bake.atlasBaker.atlasLayoutKeys && bake.atlasBaker.atlasLayoutKeys.color
-  if (!keys) return rects
+  if (!keys) return layout
 
   const parts = keys.split('|')
+  layout.width = +parts[1] || 0
+  layout.height = +parts[2] || 0
   for (let i = 3; i < parts.length; i++) {
     const [name, ox, oy, sx, sy] = parts[i].split(',')
     if (!name) continue
-    rects[name] = [+ox, +oy, +sx, +sy]
+    layout.rects[name] = [+ox, +oy, +sx, +sy]
   }
-  return rects
+  return layout
 }
 
 const readTargetToCanvas = target => {
@@ -225,8 +227,14 @@ const collectTriangles = group => {
   }
 
   const readVec3 = (attr, i) => [attr.getX(i), attr.getY(i), attr.getZ(i)]
-  const rects = getAtlasRects()
+  const { rects, width: atlasWidth, height: atlasHeight } = getAtlasLayout()
   const missingRects = new Set()
+  // Half-texel inset: source UVs can overshoot 0..1 slightly, which would
+  // sample the neighbouring part at a rect border, and mip filtering bleeds
+  // across the tightly packed rects anyway.
+  const insetU = atlasWidth ? 0.5 / atlasWidth : 0
+  const insetV = atlasHeight ? 0.5 / atlasHeight : 0
+  const clamp01 = n => Math.min(1, Math.max(0, n))
 
   group.traverse(mesh => {
     const geometry = mesh.geometry
@@ -238,7 +246,10 @@ const collectTriangles = group => {
     // saved atlas PNG is stored with v = 0 at the top row).
     if (!rects[mesh.name] && mesh.name) missingRects.add(mesh.name)
     const [ox, oy, sx, sy] = rects[mesh.name] || [0, 0, 1, 1]
-    const mapUV = (u, v) => [u * sx + ox, v * sy + oy]
+    const mapUV = (u, v) => [
+      ox + insetU + clamp01(u) * Math.max(0, sx - 2 * insetU),
+      oy + insetV + clamp01(v) * Math.max(0, sy - 2 * insetV)
+    ]
     const readVec2 = (attr, i) => mapUV(attr.getX(i), attr.getY(i))
 
     if (geometry.attributes && geometry.attributes.position) {
