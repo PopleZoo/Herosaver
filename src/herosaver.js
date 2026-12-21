@@ -414,6 +414,55 @@ window.saveObj = subdivisions => {
   }
 }
 
+// export character as OBJ split into color groups: every distinct (quantized)
+// baked color becomes its own material, so each color family can be swapped for
+// a custom shader in Blender (e.g. an Arcane-style painted material).
+// `levels` is the number of quantization steps per channel (6 = 6 steps).
+window.saveObjByColor = (subdivisions, levels = 6) => {
+  const base = getFileBase()
+  const mtlName = `${base}_colors.mtl`
+  const textureName = `${base}_colorAtlas.png`
+
+  const colorTarget = getColorAtlasTarget()
+  if (!colorTarget || !colorTarget.texture) {
+    console.warn('[Herosaver] no color atlas available')
+    return
+  }
+
+  const group = process(character, subdivisions, !!character.data.mirroredPose)
+  const triangles = removeCubeTriangles(collectTriangles(group))
+
+  const canvas = readTargetToCanvas(colorTarget)
+  bakeEyes(canvas)
+  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const step = 255 / (levels - 1)
+
+  const colors = {}
+  for (const triangle of triangles) {
+    if (!triangle.uvs) continue
+    // Sample the atlas at the triangle centroid.
+    const u = (triangle.uvs[0][0] + triangle.uvs[1][0] + triangle.uvs[2][0]) / 3
+    const v = (triangle.uvs[0][1] + triangle.uvs[1][1] + triangle.uvs[2][1]) / 3
+    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(u * canvas.width)))
+    // Atlas rows are stored with v = 0 at the top.
+    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(v * canvas.height)))
+    const o = (y * canvas.width + x) * 4
+
+    const q = c => Math.round(Math.round(pixels[o + c] / step) * step)
+    const rgb = [q(0), q(1), q(2)]
+    const name = 'color_' + rgb.map(n => n.toString(16).padStart(2, '0')).join('')
+    colors[name] = rgb.map(n => n / 255)
+    triangle.material = name
+  }
+
+  const materials = Object.keys(colors).map(name => ({ name, color: colors[name] }))
+  console.log(`[Herosaver] color groups: ${materials.length}`)
+
+  saveAs(new Blob([exportOBJFromTriangles(triangles, { mtlName })], { type: 'text/plain;charset=utf-8' }), `${base}_colors.obj`)
+  saveAs(new Blob([exportMTL({ materials, textureName })], { type: 'text/plain;charset=utf-8' }), mtlName)
+  saveCanvasPNG(canvas, textureName)
+}
+
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
 window.saveTextures = () => {

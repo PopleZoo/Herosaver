@@ -30,7 +30,8 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
   const vtList = []
   const faces = []
 
-  for (const { vertices, uvs } of triangles) {
+  for (const triangle of triangles) {
+    const { vertices, uvs } = triangle
     const corners = []
     vertices.forEach((p, i) => {
       const pk = vecKey(p)
@@ -60,7 +61,7 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
       }
       corners.push(ref + '/' + (vi + 1))
     })
-    faces.push(corners.join(' '))
+    faces.push({ material: triangle.material, refs: corners.join(' ') })
   }
 
   let output = ''
@@ -77,23 +78,39 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
 
   for (const [u, v] of vtList) output += 'vt ' + u + ' ' + v + '\n'
 
-  if (materialName) output += 'usemtl ' + materialName + '\n'
-  for (const f of faces) output += 'f ' + f + '\n'
+  // One usemtl per material run: either the single materialName or whatever
+  // each triangle was tagged with (e.g. the color groups).
+  let currentMaterial = null
+  const useMaterial = name => {
+    if (!name || name === currentMaterial) return
+    output += 'usemtl ' + name + '\n'
+    currentMaterial = name
+  }
+  useMaterial(materialName)
+  for (const { material, refs } of faces) {
+    useMaterial(material)
+    output += 'f ' + refs + '\n'
+  }
 
   return output
 }
 
 // Companion material library. `textureName` is the color atlas PNG written
 // next to the OBJ/MTL (map_Kd takes the rest of the line as the filename, so
-// avoid spaces in it).
-export const exportMTL = ({ materialName = 'herosaver', textureName } = {}) => {
-  let output = 'newmtl ' + materialName + '\n'
-  output += 'Ka 1 1 1\n'
-  output += 'Kd 1 1 1\n'
-  output += 'Ks 0 0 0\n'
-  output += 'Ns 0\n'
-  output += 'd 1\n'
-  output += 'illum 2\n'
-  if (textureName) output += 'map_Kd ' + textureName + '\n'
+// avoid spaces in it). Pass `materials` ([{ name, color: [r, g, b] }]) for a
+// multi-material MTL (color groups); otherwise a single white material.
+export const exportMTL = ({ materialName = 'herosaver', textureName, materials } = {}) => {
+  const list = materials || [{ name: materialName, color: [1, 1, 1] }]
+  let output = ''
+  for (const { name, color } of list) {
+    output += 'newmtl ' + name + '\n'
+    output += 'Ka 1 1 1\n'
+    output += 'Kd ' + color.join(' ') + '\n'
+    output += 'Ks 0 0 0\n'
+    output += 'Ns 0\n'
+    output += 'd 1\n'
+    output += 'illum 2\n'
+    if (textureName) output += 'map_Kd ' + textureName + '\n'
+  }
   return output
 }
