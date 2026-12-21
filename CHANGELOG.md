@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- "Save GLB" export back (glTF binary, single file): base color atlas,
+  metallic/roughness repacked from the physical atlas and sheen via
+  `KHR_materials_sheen`. glTF is the only format Blender imports with PBR
+  materials already wired, which MTL cannot express.
 - The eye iris/sclera is baked into the atlas for the OBJ export. HeroForge
   generates it procedurally from `irisAndDistanceTexture` + `scleraTexture` and
   per-material color uniforms, so the atlas only held a flat eyeball; the export
