@@ -225,6 +225,19 @@ const textureToImageData = texture => {
   const img = texture && texture.image
   if (!img || !img.width || !img.height) return null
 
+  // Some HeroForge textures are raw RGBA dumps ({ data, width, height })
+  // instead of drawable images (the eye iris texture is one of them).
+  if (img.data) {
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width
+    canvas.height = img.height
+    const ctx = canvas.getContext('2d')
+    const image = ctx.createImageData(img.width, img.height)
+    image.data.set(img.data)
+    ctx.putImageData(image, 0, 0)
+    return image
+  }
+
   const canvas = document.createElement('canvas')
   canvas.width = img.width
   canvas.height = img.height
