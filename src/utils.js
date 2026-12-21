@@ -186,9 +186,9 @@ export const process = (object3d, smooth, mirroredPose) => {
       finalGeometry = subdivide(finalGeometry, smooth)
     }
 
-    // Keep the original name: the OBJ export uses it to look up this part's
-    // rectangle in HeroForge's color atlas layout.
-    const newMesh = new Mesh(finalGeometry, material)
+    // Keep the original name and material: the OBJ/GLB exports read per-part
+    // data (atlas UV rect, eye shader uniforms) straight from the material.
+    const newMesh = new Mesh(finalGeometry, mesh.material || material)
     newMesh.name = mesh.name
     group.add(newMesh)
   })

@@ -181,6 +181,16 @@ const getAtlasLayout = () => {
   return layout
 }
 
+// Atlas rect for a mesh: the material's uvPosScl uniform is [ox, oy, sx, sy]
+// and works for unnamed meshes too; fall back to the layout string by name.
+const getMeshRect = (mesh, rects) => {
+  const v = mesh.material && mesh.material.uniforms &&
+    mesh.material.uniforms.uvPosScl && mesh.material.uniforms.uvPosScl.value
+  const arr = v && v.toArray ? v.toArray() : v
+  if (arr && arr.length >= 4) return [arr[0], arr[1], arr[2], arr[3]]
+  return rects[mesh.name]
+}
+
 const readTargetToCanvas = target => {
   const renderer = window.CK.renderManager.renderer
   const w = target.width
@@ -234,7 +244,7 @@ const bakeEyes = atlasCanvas => {
   character.traverse(mesh => {
     const uniforms = mesh.material && mesh.material.uniforms
     if (!uniforms || !uniforms.irisAndDistanceTexture || !uniforms.scleraTexture) return
-    const rect = rects[mesh.name]
+    const rect = getMeshRect(mesh, rects)
     if (!rect) return
 
     const iris = textureToImageData(uniforms.irisAndDistanceTexture.value)
@@ -310,8 +320,9 @@ const collectTriangles = group => {
     // are in the atlas's own UV space; the OBJ writer flips V for Blender's
     // bottom-left image origin while glTF uses the top-left origin as-is (the
     // saved atlas PNG is stored with v = 0 at the top row).
-    if (!rects[mesh.name] && mesh.name) missingRects.add(mesh.name)
-    const [ox, oy, sx, sy] = rects[mesh.name] || [0, 0, 1, 1]
+    const rect = getMeshRect(mesh, rects)
+    if (!rect && mesh.name) missingRects.add(mesh.name)
+    const [ox, oy, sx, sy] = rect || [0, 0, 1, 1]
     const mapUV = (u, v) => [
       ox + insetU + clamp01(u) * Math.max(0, sx - 2 * insetU),
       oy + insetV + clamp01(v) * Math.max(0, sy - 2 * insetV)
