@@ -8,6 +8,10 @@ import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
 import { exportGLBFromTriangles } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
 
+// Marker so the console can tell which bundle is actually running
+// (GitHub's raw cache can serve a stale bundle for a few minutes).
+window.HEROSAVER_BUILD = 'eye-bake-3'
+
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
 const exportSTLBuffer = subdivisions => {
@@ -245,11 +249,17 @@ const bakeEyes = atlasCanvas => {
     const uniforms = mesh.material && mesh.material.uniforms
     if (!uniforms || !uniforms.irisAndDistanceTexture || !uniforms.scleraTexture) return
     const rect = getMeshRect(mesh, rects)
-    if (!rect) return
+    if (!rect) {
+      console.warn('[Herosaver] eye mesh has no atlas rect:', mesh.name)
+      return
+    }
 
     const iris = textureToImageData(uniforms.irisAndDistanceTexture.value)
     const sclera = textureToImageData(uniforms.scleraTexture.value)
-    if (!iris || !sclera) return
+    if (!iris || !sclera) {
+      console.warn('[Herosaver] could not read eye textures:', mesh.name, { iris: !!iris, sclera: !!sclera })
+      return
+    }
 
     const num = (name, fallback) => {
       const v = uniforms[name] && uniforms[name].value
@@ -278,6 +288,7 @@ const bakeEyes = atlasCanvas => {
     })
   })
 
+  console.log('[Herosaver] eye meshes to bake:', eyes.length)
   if (eyes.length) bakeEyesIntoAtlas(atlasCanvas.getContext('2d'), width, height, eyes)
 }
 
