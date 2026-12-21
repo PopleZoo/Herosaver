@@ -1,6 +1,7 @@
 // Minimal OBJ/MTL writer working on a triangle list. Triangles are
-//   { vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
-// as produced by collectTriangles() in herosaver.js.
+//   { part, vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
+// as produced by collectTriangles() in herosaver.js. Each `part` is written as
+// its own named OBJ object (`o part`), so parts can be edited individually.
 //
 // `mtlName`/`materialName` emit the matching `mtllib`/`usemtl` lines.
 
@@ -61,12 +62,12 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
       }
       corners.push(ref + '/' + (vi + 1))
     })
-    faces.push({ material: triangle.material, refs: corners.join(' ') })
+    faces.push({ part: triangle.part, material: triangle.material, refs: corners.join(' ') })
   }
 
   let output = ''
   if (mtlName) output += 'mtllib ' + mtlName + '\n'
-  output += 'o herosaver\n'
+  if (!faces.some(f => f.part)) output += 'o herosaver\n'
 
   for (const [x, y, z] of vList) output += 'v ' + x + ' ' + y + ' ' + z + '\n'
 
@@ -87,7 +88,12 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
     currentMaterial = name
   }
   useMaterial(materialName)
-  for (const { material, refs } of faces) {
+  let currentPart = null
+  for (const { part, material, refs } of faces) {
+    if (part && part !== currentPart) {
+      output += 'o ' + part + '\n'
+      currentPart = part
+    }
     useMaterial(material)
     output += 'f ' + refs + '\n'
   }

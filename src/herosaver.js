@@ -320,10 +320,40 @@ const faceNormal = ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) => {
 const collectTriangles = group => {
   const triangles = []
 
-  const pushTriangle = (a, b, c, uva, uvb, uvc) => {
-    const triangle = { vertices: [a, b, c], normal: faceNormal(a, b, c) }
+  const pushTriangle = (part, a, b, c, uva, uvb, uvc) => {
+    const triangle = { part, vertices: [a, b, c], normal: faceNormal(a, b, c) }
     if (uva && uvb && uvc) triangle.uvs = [uva, uvb, uvc]
     triangles.push(triangle)
+  }
+
+  // Classify meshes into a handful of recognizable groups (head, eyes, torso,
+  // base) instead of dozens of cryptic fragments. Known names win; the rest is
+  // decided by height.
+  const partNames = new Map()
+  const centers = []
+  group.traverse(mesh => {
+    const geometry = mesh.geometry
+    if (!geometry || !geometry.computeBoundingBox) return
+    geometry.computeBoundingBox()
+    const box = geometry.boundingBox
+    if (!box) return
+    centers.push({ mesh, z: (box.min.z + box.max.z) / 2 })
+  })
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const { z } of centers) { if (z < minZ) minZ = z; if (z > maxZ) maxZ = z }
+  const span = maxZ - minZ || 1
+  for (const { mesh, z } of centers) {
+    const name = mesh.name || ''
+    const t = (z - minZ) / span
+    let part
+    if (/^eye/.test(name)) part = 'eyes'
+    else if (/^(face|eyebrow|humanEar|teeth|humanTongue)/.test(name)) part = 'head'
+    else if (/^(bodyLower|bodyUpper|chest|torsoBridge)$/.test(name)) part = 'torso'
+    else if (t > 0.6) part = 'head'
+    else if (t > 0.15) part = 'torso'
+    else part = 'base'
+    partNames.set(mesh, part)
   }
 
   const readVec3 = (attr, i) => [attr.getX(i), attr.getY(i), attr.getZ(i)]
@@ -339,6 +369,10 @@ const collectTriangles = group => {
   group.traverse(mesh => {
     const geometry = mesh.geometry
     if (!geometry) return
+
+    // Each part becomes its own named object in the OBJ, so overlapping
+    // parts can be hidden or removed individually in Blender.
+    const part = partNames.get(mesh) || 'part'
 
     // Map this part's 0..1 UVs into its rectangle of the shared atlas. Values
     // are in the atlas's own UV space; the OBJ writer flips V for Blender's
@@ -364,6 +398,7 @@ const collectTriangles = group => {
         const ib = index ? index.getX(i + 1) : i + 1
         const ic = index ? index.getX(i + 2) : i + 2
         pushTriangle(
+          part,
           readVec3(position, ia), readVec3(position, ib), readVec3(position, ic),
           uv ? readVec2(uv, ia) : null, uv ? readVec2(uv, ib) : null, uv ? readVec2(uv, ic) : null
         )
@@ -379,6 +414,7 @@ const collectTriangles = group => {
         const c = geometry.vertices[face.c]
         const uvs = uvFaces && uvFaces[fi]
         pushTriangle(
+          part,
           [a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z],
           uvs ? readFaceUV(uvs[0]) : null, uvs ? readFaceUV(uvs[1]) : null, uvs ? readFaceUV(uvs[2]) : null
         )
@@ -389,6 +425,9 @@ const collectTriangles = group => {
   if (missingRects.size) {
     console.warn('[Herosaver] No atlas rectangle for meshes:', [...missingRects].join(', '))
   }
+
+  // Keep each part's triangles contiguous so the OBJ has one `o` per part.
+  triangles.sort((a, b) => (a.part === b.part ? 0 : a.part < b.part ? -1 : 1))
 
   return triangles
 }
