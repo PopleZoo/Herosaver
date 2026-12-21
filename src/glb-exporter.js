@@ -142,8 +142,13 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     const idxAcc = accessors.length - 1
 
     const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
-    if (group.image) material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(group.image) }
-    if (group.color) material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
+    if (group.image) {
+      // The texture already contains the group's colors; baseColorFactor would
+      // be multiplied into it and darken everything, so it stays white.
+      material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(group.image) }
+    } else if (group.color) {
+      material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
+    }
     if (group.metallicRoughness) {
       material.pbrMetallicRoughness.metallicRoughnessTexture = { index: addTexture(group.metallicRoughness) }
       material.pbrMetallicRoughness.metallicFactor = 1
