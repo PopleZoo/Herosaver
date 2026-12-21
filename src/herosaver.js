@@ -157,6 +157,26 @@ const getColorAtlasTarget = () => {
   return (bake && bake.targetsRGBA && bake.targetsRGBA.color) || null
 }
 
+// HeroForge packs every part into one shared color atlas. atlasLayoutKeys.color
+// is a string like:
+//   "1699999999999|4096|2048|face,0.5,0,0.25,0.5|chest,0,0.5,0.125,0.25|..."
+// mapping each mesh name to its atlas rectangle (offset + scale in UV space).
+// The first three entries are a timestamp and the atlas dimensions.
+const getAtlasRects = () => {
+  const rects = {}
+  const bake = getColorBake()
+  const keys = bake && bake.atlasBaker && bake.atlasBaker.atlasLayoutKeys && bake.atlasBaker.atlasLayoutKeys.color
+  if (!keys) return rects
+
+  const parts = keys.split('|')
+  for (let i = 3; i < parts.length; i++) {
+    const [name, ox, oy, sx, sy] = parts[i].split(',')
+    if (!name) continue
+    rects[name] = [+ox, +oy, +sx, +sy]
+  }
+  return rects
+}
+
 const readTargetToCanvas = target => {
   const renderer = window.CK.renderManager.renderer
   const w = target.width
@@ -203,16 +223,22 @@ const collectTriangles = group => {
     triangles.push(triangle)
   }
 
-  // The atlas PNG is read back from the render target bottom-up and written
-  // into the canvas top-down, so it is stored vertically flipped relative to
-  // the character's UV space. OBJ/Blender address images from the bottom-left,
-  // so flip V here to line the OBJ up with the saved atlas.
-  const readVec2 = (attr, i) => [attr.getX(i), 1 - attr.getY(i)]
   const readVec3 = (attr, i) => [attr.getX(i), attr.getY(i), attr.getZ(i)]
+  const rects = getAtlasRects()
+  const missingRects = new Set()
 
   group.traverse(mesh => {
     const geometry = mesh.geometry
     if (!geometry) return
+
+    // Map this part's 0..1 UVs into its rectangle of the shared atlas. The
+    // atlas PNG is read back from the render target bottom-up and written into
+    // the canvas top-down, so it is stored with v = 0 at the top row; OBJ and
+    // Blender address images from the bottom-left, hence the V flip.
+    if (!rects[mesh.name] && mesh.name) missingRects.add(mesh.name)
+    const [ox, oy, sx, sy] = rects[mesh.name] || [0, 0, 1, 1]
+    const mapUV = (u, v) => [u * sx + ox, 1 - (v * sy + oy)]
+    const readVec2 = (attr, i) => mapUV(attr.getX(i), attr.getY(i))
 
     if (geometry.attributes && geometry.attributes.position) {
       const position = geometry.attributes.position
@@ -232,7 +258,7 @@ const collectTriangles = group => {
     } else if (geometry.faces && geometry.vertices) {
       // Old-style Geometry, as returned by SubdivisionModifier when smoothing.
       const uvFaces = geometry.faceVertexUvs && geometry.faceVertexUvs[0]
-      const flipUV = uv => uv ? [uv.x, 1 - uv.y] : null
+      const readFaceUV = uv => uv ? mapUV(uv.x, uv.y) : null
 
       geometry.faces.forEach((face, fi) => {
         const a = geometry.vertices[face.a]
@@ -241,11 +267,15 @@ const collectTriangles = group => {
         const uvs = uvFaces && uvFaces[fi]
         pushTriangle(
           [a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z],
-          uvs ? flipUV(uvs[0]) : null, uvs ? flipUV(uvs[1]) : null, uvs ? flipUV(uvs[2]) : null
+          uvs ? readFaceUV(uvs[0]) : null, uvs ? readFaceUV(uvs[1]) : null, uvs ? readFaceUV(uvs[2]) : null
         )
       })
     }
   })
+
+  if (missingRects.size) {
+    console.warn('[Herosaver] No atlas rectangle for meshes:', [...missingRects].join(', '))
+  }
 
   return triangles
 }

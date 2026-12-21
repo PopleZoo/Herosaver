@@ -186,7 +186,11 @@ export const process = (object3d, smooth, mirroredPose) => {
       finalGeometry = subdivide(finalGeometry, smooth)
     }
 
-    group.add(new Mesh(finalGeometry, material))
+    // Keep the original name: the OBJ export uses it to look up this part's
+    // rectangle in HeroForge's color atlas layout.
+    const newMesh = new Mesh(finalGeometry, material)
+    newMesh.name = mesh.name
+    group.add(newMesh)
   })
 
   return group
