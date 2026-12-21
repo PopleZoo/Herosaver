@@ -32,4 +32,6 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 
 **Save OBJ** exports the model (cube removed) as OBJ + MTL + the baked color atlas PNG (`<name>_colorAtlas.png`). The OBJ keeps the character's UVs and smoothed normals, and the MTL references the atlas, so importing the OBJ in Blender brings the model in with a textured material already assigned. Keep all three files in the same folder. If your browser asks to allow multiple downloads, accept it.
 
+**Save OBJ (colors)** downloads a zip with the OBJ split into one material per baked color group, the MTL, the full atlas, and one PNG per color group (only that group's texels). Handy for assigning a different shader to each color family in Blender.
+
 The OBJ export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.

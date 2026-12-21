@@ -97,12 +97,13 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
 
 // Companion material library. `textureName` is the color atlas PNG written
 // next to the OBJ/MTL (map_Kd takes the rest of the line as the filename, so
-// avoid spaces in it). Pass `materials` ([{ name, color: [r, g, b] }]) for a
-// multi-material MTL (color groups); otherwise a single white material.
+// avoid spaces in it). Pass `materials` ([{ name, color: [r, g, b], texture }])
+// for a multi-material MTL (color groups, each optionally with its own
+// texture); otherwise a single white material.
 export const exportMTL = ({ materialName = 'herosaver', textureName, materials } = {}) => {
   const list = materials || [{ name: materialName, color: [1, 1, 1] }]
   let output = ''
-  for (const { name, color } of list) {
+  for (const { name, color, texture } of list) {
     output += 'newmtl ' + name + '\n'
     output += 'Ka 1 1 1\n'
     output += 'Kd ' + color.join(' ') + '\n'
@@ -110,7 +111,8 @@ export const exportMTL = ({ materialName = 'herosaver', textureName, materials }
     output += 'Ns 0\n'
     output += 'd 1\n'
     output += 'illum 2\n'
-    if (textureName) output += 'map_Kd ' + textureName + '\n'
+    const map = texture || textureName
+    if (map) output += 'map_Kd ' + map + '\n'
   }
   return output
 }

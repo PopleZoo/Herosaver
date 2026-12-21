@@ -6,6 +6,7 @@ import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
 import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
+import { createZip } from './zip'
 
 // Marker so the console can tell which bundle is actually running
 // (GitHub's raw cache can serve a stale bundle for a few minutes).
@@ -414,14 +415,64 @@ window.saveObj = subdivisions => {
   }
 }
 
+// Rasterize a group of triangles into a full-size RGBA texture: atlas colors
+// inside the triangles, transparent everywhere else. The UVs are in atlas
+// space, so each group texture has to be atlas-sized.
+const buildGroupTexture = (list, atlasPixels, width, height) => {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  const image = ctx.createImageData(width, height)
+  const out = image.data
+
+  for (const { uvs } of list) {
+    if (!uvs) continue
+    // UV -> pixel coords (the atlas stores v = 0 at the top row).
+    const p = uvs.map(uv => [uv[0] * width, uv[1] * height])
+    const minX = Math.max(0, Math.floor(Math.min(p[0][0], p[1][0], p[2][0])))
+    const maxX = Math.min(width - 1, Math.ceil(Math.max(p[0][0], p[1][0], p[2][0])))
+    const minY = Math.max(0, Math.floor(Math.min(p[0][1], p[1][1], p[2][1])))
+    const maxY = Math.min(height - 1, Math.ceil(Math.max(p[0][1], p[1][1], p[2][1])))
+    const d = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])
+    if (Math.abs(d) < 1e-9) continue
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const w0 = ((p[1][0] - x) * (p[2][1] - y) - (p[2][0] - x) * (p[1][1] - y)) / d
+        const w1 = ((p[2][0] - x) * (p[0][1] - y) - (p[0][0] - x) * (p[2][1] - y)) / d
+        const w2 = 1 - w0 - w1
+        if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue
+        const o = (y * width + x) * 4
+        out[o] = atlasPixels[o]
+        out[o + 1] = atlasPixels[o + 1]
+        out[o + 2] = atlasPixels[o + 2]
+        out[o + 3] = 255
+      }
+    }
+  }
+
+  ctx.putImageData(image, 0, 0)
+  return canvas
+}
+
+const dataURLToBytes = url => {
+  const bin = atob(url.split(',')[1])
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes
+}
+
 // export character as OBJ split into color groups: every distinct (quantized)
 // baked color becomes its own material, so each color family can be swapped for
 // a custom shader in Blender (e.g. an Arcane-style painted material).
+// Downloads a zip: the OBJ, the MTL, the full atlas, and one PNG per color
+// group (only that group's texels, atlas-sized so the shared UVs line up).
 // `levels` is the number of quantization steps per channel (6 = 6 steps).
 window.saveObjByColor = (subdivisions, levels = 6) => {
   const base = getFileBase()
+  const objName = `${base}_colors.obj`
   const mtlName = `${base}_colors.mtl`
-  const textureName = `${base}_colorAtlas.png`
 
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
@@ -434,10 +485,11 @@ window.saveObjByColor = (subdivisions, levels = 6) => {
 
   const canvas = readTargetToCanvas(colorTarget)
   bakeEyes(canvas)
-  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const atlasPixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
   const step = 255 / (levels - 1)
 
-  const colors = {}
+  // Group triangles by their quantized atlas color.
+  const groups = new Map()
   for (const triangle of triangles) {
     if (!triangle.uvs) continue
     // Sample the atlas at the triangle centroid.
@@ -448,19 +500,37 @@ window.saveObjByColor = (subdivisions, levels = 6) => {
     const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(v * canvas.height)))
     const o = (y * canvas.width + x) * 4
 
-    const q = c => Math.round(Math.round(pixels[o + c] / step) * step)
+    const q = c => Math.round(Math.round(atlasPixels[o + c] / step) * step)
     const rgb = [q(0), q(1), q(2)]
     const name = 'color_' + rgb.map(n => n.toString(16).padStart(2, '0')).join('')
-    colors[name] = rgb.map(n => n / 255)
+    let entry = groups.get(name)
+    if (!entry) {
+      entry = { color: rgb.map(n => n / 255), triangles: [] }
+      groups.set(name, entry)
+    }
+    entry.triangles.push(triangle)
     triangle.material = name
   }
 
-  const materials = Object.keys(colors).map(name => ({ name, color: colors[name] }))
-  console.log(`[Herosaver] color groups: ${materials.length}`)
+  console.log(`[Herosaver] color groups: ${groups.size}`)
 
-  saveAs(new Blob([exportOBJFromTriangles(triangles, { mtlName })], { type: 'text/plain;charset=utf-8' }), `${base}_colors.obj`)
-  saveAs(new Blob([exportMTL({ materials, textureName })], { type: 'text/plain;charset=utf-8' }), mtlName)
-  saveCanvasPNG(canvas, textureName)
+  const materials = []
+  const textureFiles = []
+  for (const [name, { color, triangles: list }] of groups) {
+    const textureName = name + '.png'
+    materials.push({ name, color, texture: textureName })
+    const texture = buildGroupTexture(list, atlasPixels, canvas.width, canvas.height)
+    textureFiles.push({ name: textureName, data: dataURLToBytes(texture.toDataURL('image/png')) })
+  }
+
+  const files = [
+    { name: objName, data: new TextEncoder().encode(exportOBJFromTriangles(triangles, { mtlName })) },
+    { name: mtlName, data: new TextEncoder().encode(exportMTL({ materials })) },
+    { name: `${base}_colorAtlas.png`, data: dataURLToBytes(canvas.toDataURL('image/png')) },
+    ...textureFiles
+  ]
+
+  saveAs(new Blob([createZip(files)], { type: 'application/zip' }), `${base}_colors.zip`)
 }
 
 // pulls the colorBake atlases from the webgl renderer
