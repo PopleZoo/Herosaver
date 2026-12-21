@@ -8,8 +8,29 @@
 // every face (`f v/vt`), so the OBJ can be textured with the baked color
 // atlas. `mtlName`/`materialName` emit the matching `mtllib`/`usemtl` lines.
 
+const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
+
 export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}) => {
   const hasUVs = triangles.some(t => t.uvs)
+
+  // Smooth normals: average every face normal into the positions it touches,
+  // so UV seams don't become shading seams (same approach as the GLB export).
+  // Without this, Blender imports the OBJ flat-shaded.
+  const normalSum = new Map()
+  for (const { vertices, normal } of triangles) {
+    const n = normal || [0, 1, 0]
+    for (const v of vertices) {
+      const k = vecKey(v)
+      const acc = normalSum.get(k)
+      if (acc) { acc[0] += n[0]; acc[1] += n[1]; acc[2] += n[2] } else normalSum.set(k, [n[0], n[1], n[2]])
+    }
+  }
+  const smoothNormal = p => {
+    const n = normalSum.get(vecKey(p)) || [0, 1, 0]
+    const len = Math.hypot(n[0], n[1], n[2]) || 1
+    return [n[0] / len, n[1] / len, n[2] / len]
+  }
+
   let output = ''
 
   if (mtlName) output += 'mtllib ' + mtlName + '\n'
@@ -18,6 +39,13 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
   for (const { vertices } of triangles) {
     for (const [x, y, z] of vertices) {
       output += 'v ' + x + ' ' + y + ' ' + z + '\n'
+    }
+  }
+
+  for (const { vertices } of triangles) {
+    for (const p of vertices) {
+      const n = smoothNormal(p)
+      output += 'vn ' + n[0] + ' ' + n[1] + ' ' + n[2] + '\n'
     }
   }
 
@@ -39,8 +67,8 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
   for (let i = 0; i < triangles.length; i++) {
     const a = i * 3 + 1
     output += hasUVs
-      ? 'f ' + a + '/' + a + ' ' + (a + 1) + '/' + (a + 1) + ' ' + (a + 2) + '/' + (a + 2) + '\n'
-      : 'f ' + a + ' ' + (a + 1) + ' ' + (a + 2) + '\n'
+      ? 'f ' + a + '/' + a + '/' + a + ' ' + (a + 1) + '/' + (a + 1) + '/' + (a + 1) + ' ' + (a + 2) + '/' + (a + 2) + '/' + (a + 2) + '\n'
+      : 'f ' + a + '//' + a + ' ' + (a + 1) + '//' + (a + 1) + ' ' + (a + 2) + '//' + (a + 2) + '\n'
   }
 
   return output
