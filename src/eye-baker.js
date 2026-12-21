@@ -55,11 +55,14 @@ export const bakeEyesIntoAtlas = (ctx, atlasWidth, atlasHeight, eyes) => {
           ? mix3(u.sclera0, u.sclera1, scleraTex * 2)
           : mix3(u.sclera1, u.sclera2, (scleraTex - 0.5) * 2)
 
-        // Iris: same UV math as the shader.
+        // Iris: same UV math as the shader, but with the iris diameter set to
+        // 0.28 of the eyeball (HeroForge's irisSize uniform is 0.24; 0.28
+        // reads better against the sclera in exports).
+        const irisSize = 0.28
         const du = vUv[0] - 0.5
         const dv = vUv[1] - 0.5
-        const iu = (cos * du + sin * dv) / u.irisSize + 0.5
-        const iv = (-sin * du + cos * dv) / u.irisSize + 0.5
+        const iu = (cos * du + sin * dv) / irisSize + 0.5
+        const iv = (-sin * du + cos * dv) / irisSize + 0.5
 
         if (iu > 0 && iu < 1 && iv > 0 && iv < 1) {
           // Top half of the texture is the iris ramp, bottom half the distance field.
