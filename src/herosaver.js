@@ -415,6 +415,8 @@ window.saveObj = subdivisions => {
   }
 }
 
+const NEIGHBORS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+
 // Rasterize a group of triangles into a full-size RGBA texture: atlas colors
 // inside the triangles, transparent everywhere else. The UVs are in atlas
 // space, so each group texture has to be atlas-sized.
@@ -426,6 +428,8 @@ const buildGroupTexture = (list, atlasPixels, width, height) => {
   const image = ctx.createImageData(width, height)
   const out = image.data
 
+  let bx0 = width; let by0 = height; let bx1 = -1; let by1 = -1
+
   for (const { uvs } of list) {
     if (!uvs) continue
     // UV -> pixel coords (the atlas stores v = 0 at the top row).
@@ -436,6 +440,11 @@ const buildGroupTexture = (list, atlasPixels, width, height) => {
     const maxY = Math.min(height - 1, Math.ceil(Math.max(p[0][1], p[1][1], p[2][1])))
     const d = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])
     if (Math.abs(d) < 1e-9) continue
+
+    if (minX < bx0) bx0 = minX
+    if (minY < by0) by0 = minY
+    if (maxX > bx1) bx1 = maxX
+    if (maxY > by1) by1 = maxY
 
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
@@ -450,6 +459,39 @@ const buildGroupTexture = (list, atlasPixels, width, height) => {
         out[o + 3] = 255
       }
     }
+  }
+
+  // Dilate the covered area a few pixels outward: with bilinear filtering,
+  // transparent texels at triangle borders otherwise bleed in as dark seams.
+  for (let pass = 0; pass < 3 && bx1 >= bx0; pass++) {
+    const fill = []
+    const y0 = Math.max(0, by0 - pass - 1)
+    const y1 = Math.min(height - 1, by1 + pass + 1)
+    const x0 = Math.max(0, bx0 - pass - 1)
+    const x1 = Math.min(width - 1, bx1 + pass + 1)
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const o = (y * width + x) * 4
+        if (out[o + 3]) continue
+        let r = 0; let g = 0; let b = 0; let n = 0
+        for (const [dx, dy] of NEIGHBORS) {
+          const nx = x + dx
+          const ny = y + dy
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+          const no = (ny * width + nx) * 4
+          if (!out[no + 3]) continue
+          r += out[no]; g += out[no + 1]; b += out[no + 2]; n++
+        }
+        if (n) fill.push([o, r / n, g / n, b / n])
+      }
+    }
+    for (const [o, r, g, b] of fill) {
+      out[o] = r
+      out[o + 1] = g
+      out[o + 2] = b
+      out[o + 3] = 255
+    }
+    if (!fill.length) break
   }
 
   ctx.putImageData(image, 0, 0)
