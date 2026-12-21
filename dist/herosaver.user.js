@@ -50,9 +50,15 @@
 
   // ─── On-page button panel ─────────────────────────────────────────────────
   // A small floating panel with the same actions, so they are reachable without
-  // opening the userscript-manager menu.
+  // opening the userscript-manager menu. Drag it by the header, collapse it to
+  // the header, or pin it in place; position and state persist in localStorage.
   function injectPanel () {
     if (document.getElementById('herosaver-panel')) return
+
+    const STORE_KEY = 'herosaver-panel'
+    const state = { left: null, top: null, collapsed: false, pinned: false }
+    try { Object.assign(state, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')) } catch (e) {}
+    const saveState = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)) } catch (e) {} }
 
     const panel = document.createElement('div')
     panel.id = 'herosaver-panel'
@@ -64,10 +70,30 @@
       'font-family:system-ui,-apple-system,sans-serif', 'font-size:13px'
     ].join(';')
 
+    const header = document.createElement('div')
+    header.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:2px;cursor:grab;user-select:none;touch-action:none'
+    panel.appendChild(header)
+
     const title = document.createElement('div')
     title.textContent = 'Herosaver'
-    title.style.cssText = 'color:#9ca3af;font-weight:600;font-size:11px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:2px'
-    panel.appendChild(title)
+    title.style.cssText = 'flex:1;color:#9ca3af;font-weight:600;font-size:11px;letter-spacing:.05em;text-transform:uppercase'
+    header.appendChild(title)
+
+    const iconBtn = (label, titleText) => {
+      const b = document.createElement('button')
+      b.textContent = label
+      b.title = titleText
+      b.style.cssText = 'cursor:pointer;border:0;border-radius:4px;background:transparent;color:#9ca3af;font-size:12px;line-height:1;padding:2px 4px'
+      return b
+    }
+    const pinBtn = iconBtn('📌', 'Pin / unpin the panel')
+    const collapseBtn = iconBtn('▾', 'Collapse / expand the panel')
+    header.appendChild(pinBtn)
+    header.appendChild(collapseBtn)
+
+    const body = document.createElement('div')
+    body.style.cssText = 'display:flex;flex-direction:column;gap:6px'
+    panel.appendChild(body)
 
     const makeBtn = (label, fn, primary) => {
       const b = document.createElement('button')
@@ -82,12 +108,66 @@
     }
 
     // "Save STL" runs the cube-removing export (saveCleanStl).
-    panel.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
-    panel.appendChild(makeBtn('Save OBJ', 'saveObj', false))
-    panel.appendChild(makeBtn('Save Textures', 'saveTextures', false))
-    panel.appendChild(makeBtn('Save JSON', 'saveJson', false))
+    body.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
+    body.appendChild(makeBtn('Save OBJ', 'saveObj', false))
+    body.appendChild(makeBtn('Save Textures', 'saveTextures', false))
+    body.appendChild(makeBtn('Save JSON', 'saveJson', false))
+
+    const applyState = () => {
+      body.style.display = state.collapsed ? 'none' : 'flex'
+      collapseBtn.textContent = state.collapsed ? '▸' : '▾'
+      pinBtn.style.opacity = state.pinned ? '1' : '0.45'
+      header.style.cursor = state.pinned ? 'default' : 'grab'
+      if (state.left != null && state.top != null) {
+        panel.style.left = state.left + 'px'
+        panel.style.top = state.top + 'px'
+        panel.style.right = 'auto'
+        panel.style.bottom = 'auto'
+      }
+    }
+
+    const clampToViewport = () => {
+      const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth)
+      const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight)
+      state.left = Math.min(Math.max(0, state.left), maxLeft)
+      state.top = Math.min(Math.max(0, state.top), maxTop)
+      panel.style.left = state.left + 'px'
+      panel.style.top = state.top + 'px'
+      panel.style.right = 'auto'
+      panel.style.bottom = 'auto'
+    }
+
+    let drag = null
+    header.addEventListener('pointerdown', e => {
+      if (state.pinned || e.target === pinBtn || e.target === collapseBtn) return
+      const rect = panel.getBoundingClientRect()
+      drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top }
+      header.style.cursor = 'grabbing'
+      header.setPointerCapture(e.pointerId)
+      e.preventDefault()
+    })
+    header.addEventListener('pointermove', e => {
+      if (!drag) return
+      state.left = e.clientX - drag.dx
+      state.top = e.clientY - drag.dy
+      clampToViewport()
+    })
+    const endDrag = () => {
+      if (!drag) return
+      drag = null
+      header.style.cursor = state.pinned ? 'default' : 'grab'
+      saveState()
+    }
+    header.addEventListener('pointerup', endDrag)
+    header.addEventListener('pointercancel', endDrag)
+
+    pinBtn.addEventListener('click', () => { state.pinned = !state.pinned; applyState(); saveState() })
+    collapseBtn.addEventListener('click', () => { state.collapsed = !state.collapsed; applyState(); saveState() })
+    window.addEventListener('resize', () => { if (state.left != null) clampToViewport() })
 
     document.body.appendChild(panel)
+    applyState()
+    if (state.left != null) clampToViewport()
   }
 
   function init () {
