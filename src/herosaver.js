@@ -3,8 +3,8 @@
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { saveAs } from 'file-saver'
 import { character, getName, process } from './utils'
-import { parseSTL, removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
-import { exportOBJFromTriangles } from './obj-exporter'
+import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
+import { exportMTL, exportOBJFromTriangles } from './obj-exporter'
 
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
@@ -137,72 +137,160 @@ window.saveCleanStl = subdivisions => {
   saveAs(new Blob([cleaned], { type: 'application/octet-stream' }), `${getName()}_clean.stl`)
 }
 
-// export character as OBJ file with the surrounding cube/shell removed.
-// Routes through the STL triangles so it strips the exact same cube as the STL.
-window.saveObj = subdivisions => {
-  const triangles = removeCubeTriangles(parseSTL(exportSTLBuffer(subdivisions)))
-  saveAs(new Blob([exportOBJFromTriangles(triangles)], { type: 'application/octet-stream;charset=utf-8' }), `${getName()}.obj`)
-}
+// File-name-safe character name (no spaces, so MTL `map_Kd` paths stay valid).
+const getFileBase = () => getName().replace(/[^\w.-]+/g, '_')
 
-
-// pulls the colorBake atlases from the webgl renderer
-// Each atlas is drawn to a canvas and saved as a PNG.
-window.saveTextures = () => {
-  const renderer = window.CK.renderManager.renderer
-  const seen = new Set()
-
-  const saveTarget = (name, target) => {
-    if (!target || !target.texture || seen.has(target.texture.uuid)) return
-    seen.add(target.texture.uuid)
-
-    const w = target.width
-    const h = target.height
-
-    const pixels = new Uint8Array(w * h * 4)
-
-    renderer.readRenderTargetPixels(
-      target,
-      0,
-      0,
-      w,
-      h,
-      pixels
-    )
-
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-
-    const ctx = canvas.getContext('2d')
-    const data = ctx.createImageData(w, h)
-
-    data.data.set(pixels)
-    ctx.putImageData(data, 0, 0)
-
-    canvas.toBlob(blob => {
-      if (blob) {
-        saveAs(blob, `${getName()}_${name}.png`)
-      }
-    }, 'image/png')
-  }
-
-
+// The baked color atlas lives on a render target owned by the character's
+// colorBake pass. Read its pixels back into a canvas (this is what
+// saveTextures writes out as PNG).
+const getColorBake = () => {
   const bake = window.CK.scene.children[0]
     .children[3]
     ._partLightGroup
     .parent
     .colorBake
+  return bake || null
+}
 
+const getColorAtlasTarget = () => {
+  const bake = getColorBake()
+  return (bake && bake.targetsRGBA && bake.targetsRGBA.color) || null
+}
+
+const readTargetToCanvas = target => {
+  const renderer = window.CK.renderManager.renderer
+  const w = target.width
+  const h = target.height
+
+  const pixels = new Uint8Array(w * h * 4)
+  renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+
+  const ctx = canvas.getContext('2d')
+  const data = ctx.createImageData(w, h)
+  data.data.set(pixels)
+  ctx.putImageData(data, 0, 0)
+  return canvas
+}
+
+const saveCanvasPNG = (canvas, name) => {
+  canvas.toBlob(blob => {
+    if (blob) saveAs(blob, name)
+  }, 'image/png')
+}
+
+// Collect the processed character as world-space triangles that keep their
+// UVs (process() bakes positions but leaves the uv attribute untouched).
+const faceNormal = ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) => {
+  const ux = bx - ax; const uy = by - ay; const uz = bz - az
+  const vx = cx - ax; const vy = cy - ay; const vz = cz - az
+  const nx = uy * vz - uz * vy
+  const ny = uz * vx - ux * vz
+  const nz = ux * vy - uy * vx
+  const len = Math.hypot(nx, ny, nz) || 1
+  return [nx / len, ny / len, nz / len]
+}
+
+const collectTriangles = group => {
+  const triangles = []
+
+  const pushTriangle = (a, b, c, uva, uvb, uvc) => {
+    const triangle = { vertices: [a, b, c], normal: faceNormal(a, b, c) }
+    if (uva && uvb && uvc) triangle.uvs = [uva, uvb, uvc]
+    triangles.push(triangle)
+  }
+
+  // The atlas PNG is read back from the render target bottom-up and written
+  // into the canvas top-down, so it is stored vertically flipped relative to
+  // the character's UV space. OBJ/Blender address images from the bottom-left,
+  // so flip V here to line the OBJ up with the saved atlas.
+  const readVec2 = (attr, i) => [attr.getX(i), 1 - attr.getY(i)]
+  const readVec3 = (attr, i) => [attr.getX(i), attr.getY(i), attr.getZ(i)]
+
+  group.traverse(mesh => {
+    const geometry = mesh.geometry
+    if (!geometry) return
+
+    if (geometry.attributes && geometry.attributes.position) {
+      const position = geometry.attributes.position
+      const uv = geometry.attributes.uv
+      const index = geometry.index
+      const count = index ? index.count : position.count
+
+      for (let i = 0; i + 2 < count; i += 3) {
+        const ia = index ? index.getX(i) : i
+        const ib = index ? index.getX(i + 1) : i + 1
+        const ic = index ? index.getX(i + 2) : i + 2
+        pushTriangle(
+          readVec3(position, ia), readVec3(position, ib), readVec3(position, ic),
+          uv ? readVec2(uv, ia) : null, uv ? readVec2(uv, ib) : null, uv ? readVec2(uv, ic) : null
+        )
+      }
+    } else if (geometry.faces && geometry.vertices) {
+      // Old-style Geometry, as returned by SubdivisionModifier when smoothing.
+      const uvFaces = geometry.faceVertexUvs && geometry.faceVertexUvs[0]
+      const flipUV = uv => uv ? [uv.x, 1 - uv.y] : null
+
+      geometry.faces.forEach((face, fi) => {
+        const a = geometry.vertices[face.a]
+        const b = geometry.vertices[face.b]
+        const c = geometry.vertices[face.c]
+        const uvs = uvFaces && uvFaces[fi]
+        pushTriangle(
+          [a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z],
+          uvs ? flipUV(uvs[0]) : null, uvs ? flipUV(uvs[1]) : null, uvs ? flipUV(uvs[2]) : null
+        )
+      })
+    }
+  })
+
+  return triangles
+}
+
+// export character as OBJ file with the surrounding cube/shell removed.
+// Writes OBJ + MTL + the color atlas PNG the MTL references, so importing the
+// OBJ in Blender comes in with a textured material already assigned.
+window.saveObj = subdivisions => {
+  const base = getFileBase()
+  const mtlName = `${base}.mtl`
+  const textureName = `${base}_colorAtlas.png`
+
+  const group = process(character, subdivisions, !!character.data.mirroredPose)
+  const triangles = removeCubeTriangles(collectTriangles(group))
+
+  saveAs(new Blob([exportOBJFromTriangles(triangles, { mtlName, materialName: 'herosaver' })], { type: 'text/plain;charset=utf-8' }), `${base}.obj`)
+  saveAs(new Blob([exportMTL({ materialName: 'herosaver', textureName })], { type: 'text/plain;charset=utf-8' }), mtlName)
+
+  const atlas = getColorAtlasTarget()
+  if (atlas && atlas.texture) saveCanvasPNG(readTargetToCanvas(atlas), textureName)
+}
+
+// pulls the colorBake atlases from the webgl renderer
+// Each atlas is drawn to a canvas and saved as a PNG.
+window.saveTextures = () => {
+  const seen = new Set()
+
+  const saveTarget = (name, target) => {
+    if (!target || !target.texture || seen.has(target.texture.uuid)) return
+    seen.add(target.texture.uuid)
+    saveCanvasPNG(readTargetToCanvas(target), `${getName()}_${name}.png`)
+  }
+
+  const bake = getColorBake()
+  if (!bake || !bake.targetsRGBA) return
 
   saveTarget(
-    "colorAtlas",
+    'colorAtlas',
     bake.targetsRGBA.color
   )
 
  /* Doesn't seem to produce emissive atlas even when character has glowing textures
 
  saveTarget(
-    "emissiveAtlas",
+    'emissiveAtlas',
     bake.targetsRGBA.emissive
   )
   */

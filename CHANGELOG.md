@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- "Save OBJ" produced an OBJ with no materials in Blender. It was written from
+  the STL triangle soup, which drops UVs and materials, and the writer only
+  emitted `v`/`f` lines. It now collects triangles straight from the processed
+  character (keeping the `uv` attribute), writes `mtllib`/`usemtl` + `vt`, and
+  downloads the matching `.mtl` and baked color atlas PNG, so the OBJ imports
+  into Blender with a textured material already assigned. Cube removal still
+  runs on the same shared triangle list.
+- `mirror()` swapped triangle corners for positions but not UVs, so a mirrored
+  pose would sample the atlas with mismatched texture coordinates.
+
 ## [1.3.2]
 
 ### Changed

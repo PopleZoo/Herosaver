@@ -12,18 +12,24 @@ const mirror = (geometry) => {
   const tempXYZ = [0, 0, 0]
   if (geometry.index) geometry.copy(geometry.toNonIndexed())
 
-  for (let i = 0; i < geometry.attributes.position.array.length / 9; i++) {
-    tempXYZ[0] = geometry.attributes.position.array[i * 9]
-    tempXYZ[1] = geometry.attributes.position.array[i * 9 + 1]
-    tempXYZ[2] = geometry.attributes.position.array[i * 9 + 2]
+  const position = geometry.attributes.position
+  const uv = geometry.attributes.uv
 
-    geometry.attributes.position.array[i * 9] = geometry.attributes.position.array[i * 9 + 6]
-    geometry.attributes.position.array[i * 9 + 1] = geometry.attributes.position.array[i * 9 + 7]
-    geometry.attributes.position.array[i * 9 + 2] = geometry.attributes.position.array[i * 9 + 8]
-
-    geometry.attributes.position.array[i * 9 + 6] = tempXYZ[0]
-    geometry.attributes.position.array[i * 9 + 7] = tempXYZ[1]
-    geometry.attributes.position.array[i * 9 + 8] = tempXYZ[2]
+  for (let i = 0; i < position.array.length / 9; i++) {
+    // Swap the first and third corner of every triangle (this also flips the
+    // winding), keeping any per-corner UVs attached to the same corners.
+    for (let k = 0; k < 3; k++) {
+      tempXYZ[k] = position.array[i * 9 + k]
+      position.array[i * 9 + k] = position.array[i * 9 + 6 + k]
+      position.array[i * 9 + 6 + k] = tempXYZ[k]
+    }
+    if (uv) {
+      for (let k = 0; k < 2; k++) {
+        tempXYZ[k] = uv.array[i * 6 + k]
+        uv.array[i * 6 + k] = uv.array[i * 6 + 4 + k]
+        uv.array[i * 6 + 4 + k] = tempXYZ[k]
+      }
+    }
   }
   return geometry
 }

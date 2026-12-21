@@ -25,7 +25,9 @@ Alternatively, open the Tampermonkey dashboard, click **Create a new script**, a
 
 ### Usage
 
-Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save Clean STL**, **Save OBJ** or **Save JSON**.
+Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save OBJ**, **Save Textures** or **Save JSON**.
 
-**Save Clean STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
+**Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
+
+**Save OBJ** exports the model (cube removed) as OBJ + MTL + the baked color atlas PNG (`<name>_colorAtlas.png`). The OBJ keeps the character's UVs, and the MTL references the atlas, so importing the OBJ in Blender brings the model in with a textured material already assigned. Keep all three files in the same folder. If your browser asks to allow multiple downloads, accept it.
