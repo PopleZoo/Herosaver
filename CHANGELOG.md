@@ -20,6 +20,11 @@ All notable changes to this project are documented in this file.
   atlas-sized PNG per color group, so each color family can get its own shader
   in Blender.
 
+### Removed
+- The plain "Save OBJ" export, in favor of GLB (which Blender imports with PBR
+  materials). The color-group OBJ export remains, since it does something GLB
+  doesn't: one material per color family.
+
 ### Fixed
 - "Save OBJ" produced an OBJ with no materials in Blender. It was written from
   the STL triangle soup, which drops UVs and materials, and the writer only

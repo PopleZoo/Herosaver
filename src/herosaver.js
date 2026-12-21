@@ -433,28 +433,6 @@ const collectTriangles = group => {
   return triangles
 }
 
-// export character as OBJ file with the surrounding cube/shell removed.
-// Writes OBJ + MTL + the color atlas PNG the MTL references, so importing the
-// OBJ in Blender comes in with a textured material already assigned.
-window.saveObj = subdivisions => {
-  const base = getFileBase()
-  const mtlName = `${base}.mtl`
-  const textureName = `${base}_colorAtlas.png`
-
-  const group = process(character, subdivisions, !!character.data.mirroredPose)
-  const triangles = removeCubeTriangles(collectTriangles(group))
-
-  saveAs(new Blob([exportOBJFromTriangles(triangles, { mtlName, materialName: 'herosaver' })], { type: 'text/plain;charset=utf-8' }), `${base}.obj`)
-  saveAs(new Blob([exportMTL({ materialName: 'herosaver', textureName })], { type: 'text/plain;charset=utf-8' }), mtlName)
-
-  const atlas = getColorAtlasTarget()
-  if (atlas && atlas.texture) {
-    const canvas = readTargetToCanvas(atlas)
-    bakeEyes(canvas)
-    saveCanvasPNG(canvas, textureName)
-  }
-}
-
 const NEIGHBORS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 // HeroForge's physical atlas stores R = roughness, G = metalness (see the
