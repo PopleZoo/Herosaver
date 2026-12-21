@@ -1,12 +1,8 @@
-// Minimal OBJ/MTL writer working on a triangle list. Triangles are a flat
-// soup (3 unique vertices each), matching how STL exports:
+// Minimal OBJ/MTL writer working on a triangle list. Triangles are
+//   { vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
+// as produced by collectTriangles() in herosaver.js.
 //
-//   { vertices: [[x, y, z], [x, y, z], [x, y, z]],
-//     uvs?:     [[u, v],    [u, v],    [u, v]    ] }
-//
-// When any triangle carries UVs they are written as `vt` and referenced from
-// every face (`f v/vt`), so the OBJ can be textured with the baked color
-// atlas. `mtlName`/`materialName` emit the matching `mtllib`/`usemtl` lines.
+// `mtlName`/`materialName` emit the matching `mtllib`/`usemtl` lines.
 
 const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
 
@@ -14,8 +10,7 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
   const hasUVs = triangles.some(t => t.uvs)
 
   // Smooth normals: average every face normal into the positions it touches,
-  // so UV seams don't become shading seams (same approach as the GLB export).
-  // Without this, Blender imports the OBJ flat-shaded.
+  // so UV seams don't become shading seams.
   const normalSum = new Map()
   for (const { vertices, normal } of triangles) {
     const n = normal || [0, 1, 0]
@@ -25,51 +20,65 @@ export const exportOBJFromTriangles = (triangles, { mtlName, materialName } = {}
       if (acc) { acc[0] += n[0]; acc[1] += n[1]; acc[2] += n[2] } else normalSum.set(k, [n[0], n[1], n[2]])
     }
   }
-  const smoothNormal = p => {
-    const n = normalSum.get(vecKey(p)) || [0, 1, 0]
-    const len = Math.hypot(n[0], n[1], n[2]) || 1
-    return [n[0] / len, n[1] / len, n[2] / len]
+
+  // Dedupe positions and UVs so faces share vertices. Without this the OBJ is
+  // a triangle soup and Blender's "select linked" only grabs one triangle.
+  // Normals are per position (same order as the vertices), UVs per corner.
+  const vLookup = new Map()
+  const vList = []
+  const vtLookup = new Map()
+  const vtList = []
+  const faces = []
+
+  for (const { vertices, uvs } of triangles) {
+    const corners = []
+    vertices.forEach((p, i) => {
+      const pk = vecKey(p)
+      let vi = vLookup.get(pk)
+      if (vi === undefined) {
+        vi = vList.length
+        vList.push(p)
+        vLookup.set(pk, vi)
+      }
+
+      // V is flipped: the atlas PNG is stored with v = 0 at the top row, while
+      // OBJ/Blender address images from the bottom-left.
+      let ref = String(vi + 1)
+      if (hasUVs) {
+        const uv = uvs ? uvs[i] : [0, 0]
+        const v = 1 - uv[1]
+        const uk = uv[0].toFixed(5) + ',' + v.toFixed(5)
+        let ti = vtLookup.get(uk)
+        if (ti === undefined) {
+          ti = vtList.length
+          vtList.push([uv[0], v])
+          vtLookup.set(uk, ti)
+        }
+        ref += '/' + (ti + 1)
+      } else {
+        ref += '/'
+      }
+      corners.push(ref + '/' + (vi + 1))
+    })
+    faces.push(corners.join(' '))
   }
 
   let output = ''
-
   if (mtlName) output += 'mtllib ' + mtlName + '\n'
   output += 'o herosaver\n'
 
-  for (const { vertices } of triangles) {
-    for (const [x, y, z] of vertices) {
-      output += 'v ' + x + ' ' + y + ' ' + z + '\n'
-    }
+  for (const [x, y, z] of vList) output += 'v ' + x + ' ' + y + ' ' + z + '\n'
+
+  for (const p of vList) {
+    const n = normalSum.get(vecKey(p)) || [0, 1, 0]
+    const len = Math.hypot(n[0], n[1], n[2]) || 1
+    output += 'vn ' + n[0] / len + ' ' + n[1] / len + ' ' + n[2] / len + '\n'
   }
 
-  for (const { vertices } of triangles) {
-    for (const p of vertices) {
-      const n = smoothNormal(p)
-      output += 'vn ' + n[0] + ' ' + n[1] + ' ' + n[2] + '\n'
-    }
-  }
-
-  if (hasUVs) {
-    // V is flipped here: the atlas PNG is stored with v = 0 at the top row,
-    // while OBJ/Blender address images from the bottom-left.
-    // Triangles without UVs get a placeholder so the vt indices stay aligned
-    // with the vertex indices (both are 1-based corner counts).
-    const noUV = [[0, 0], [0, 0], [0, 0]]
-    for (const { uvs } of triangles) {
-      for (const [u, v] of (uvs || noUV)) {
-        output += 'vt ' + u + ' ' + (1 - v) + '\n'
-      }
-    }
-  }
+  for (const [u, v] of vtList) output += 'vt ' + u + ' ' + v + '\n'
 
   if (materialName) output += 'usemtl ' + materialName + '\n'
-
-  for (let i = 0; i < triangles.length; i++) {
-    const a = i * 3 + 1
-    output += hasUVs
-      ? 'f ' + a + '/' + a + '/' + a + ' ' + (a + 1) + '/' + (a + 1) + '/' + (a + 1) + ' ' + (a + 2) + '/' + (a + 2) + '/' + (a + 2) + '\n'
-      : 'f ' + a + '//' + a + ' ' + (a + 1) + '//' + (a + 1) + ' ' + (a + 2) + '//' + (a + 2) + '\n'
-  }
+  for (const f of faces) output += 'f ' + f + '\n'
 
   return output
 }
