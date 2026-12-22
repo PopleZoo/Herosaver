@@ -34,20 +34,32 @@ const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
 const toYUp = v => [v[0], v[2], -v[1]]
 
 export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
-  // Smooth normals: sum every face normal into the positions it touches.
-  const normalSum = new Map()
+  // Angle-aware smooth normals: a corner only averages with face normals
+  // within ~60° of its own (like Blender's auto smooth), so eyelids, nails and
+  // finger creases stay sharp instead of turning into blobs.
+  const normalsAt = new Map()
   for (const { vertices, normal } of triangles) {
     const n = normal || [0, 1, 0]
     for (const v of vertices) {
       const k = vecKey(v)
-      const acc = normalSum.get(k)
-      if (acc) { acc[0] += n[0]; acc[1] += n[1]; acc[2] += n[2] } else normalSum.set(k, [n[0], n[1], n[2]])
+      let list = normalsAt.get(k)
+      if (!list) { list = []; normalsAt.set(k, list) }
+      list.push(n)
     }
   }
-  const smoothNormal = p => {
-    const n = normalSum.get(vecKey(p)) || [0, 1, 0]
-    const len = Math.hypot(n[0], n[1], n[2]) || 1
-    return [n[0] / len, n[1] / len, n[2] / len]
+
+  const SMOOTH_DOT = Math.cos(60 * Math.PI / 180)
+  const smoothNormal = (p, faceNormal) => {
+    const list = normalsAt.get(vecKey(p)) || []
+    const f = faceNormal || [0, 1, 0]
+    let x = 0
+    let y = 0
+    let z = 0
+    for (const n of list) {
+      if (n[0] * f[0] + n[1] * f[1] + n[2] * f[2] >= SMOOTH_DOT) { x += n[0]; y += n[1]; z += n[2] }
+    }
+    const len = Math.hypot(x, y, z) || 1
+    return [x / len, y / len, z / len]
   }
 
   // Build the material groups.
@@ -114,19 +126,22 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
   for (const group of groups) {
     if (!group.triangles.length) continue
 
-    // Weld corners by position + UV.
+    // Weld corners by position + UV + normal. Including the normal keeps hard
+    // edges split (the crease has corners with different normals on each side).
     const lookup = new Map()
     const verts = []
     const indices = []
-    for (const { vertices, uvs } of group.triangles) {
+    for (const { vertices, uvs, normal } of group.triangles) {
       for (let i = 0; i < 3; i++) {
         const p = vertices[i]
         const uv = uvs ? uvs[i] : [0, 0]
-        const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5)
+        const n = smoothNormal(p, normal)
+        const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5) +
+          '|' + n[0].toFixed(3) + ',' + n[1].toFixed(3) + ',' + n[2].toFixed(3)
         let idx = lookup.get(k)
         if (idx === undefined) {
           idx = verts.length
-          verts.push({ p, uv })
+          verts.push({ p, uv, n })
           lookup.set(k, idx)
         }
         indices.push(idx)
@@ -139,10 +154,10 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     const texcoords = new Float32Array(count * 2)
     const min = [Infinity, Infinity, Infinity]
     const max = [-Infinity, -Infinity, -Infinity]
-    verts.forEach(({ p, uv }, i) => {
+    verts.forEach(({ p, uv, n }, i) => {
       const position = toYUp(p)
       positions.set(position, i * 3)
-      normals.set(toYUp(smoothNormal(p)), i * 3)
+      normals.set(toYUp(n), i * 3)
       texcoords.set(uv, i * 2)
       for (let k = 0; k < 3; k++) {
         if (position[k] < min[k]) min[k] = position[k]
