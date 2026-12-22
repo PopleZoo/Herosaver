@@ -760,6 +760,38 @@ window.saveGlbByFamily = subdivisions => {
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
 }
 
+// Debug: dump every part's material options (the paint/material definitions
+// as the app sees them) to JSON, so they can be inspected offline.
+window.saveMaterialProbe = () => {
+  const rows = []
+  character.traverse(mesh => {
+    const m = mesh.material
+    if (!m) return
+    let options = null
+    try { options = m.options } catch (e) { options = null }
+    rows.push({
+      mesh: mesh.name || '',
+      type: m.type,
+      shader: m.shaderInfo && m.shaderInfo.shaderName,
+      options
+    })
+  })
+
+  const seen = new WeakSet()
+  const json = JSON.stringify(rows, (key, value) => {
+    if (typeof value === 'function') return '[function]'
+    if (value && typeof value === 'object') {
+      if (seen.has(value)) return '[circular]'
+      seen.add(value)
+      if (value.isTexture) return '[texture ' + value.type + ']'
+      if (value.isColor) return '#' + value.getHexString()
+    }
+    return value
+  }, 2)
+
+  saveAs(new Blob([json], { type: 'application/json;charset=utf-8' }), `${getFileBase()}_probe.json`)
+}
+
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
 window.saveTextures = () => {

@@ -34,6 +34,7 @@
   GM_registerMenuCommand('Herosaver: Save GLB (color groups)', () => run('saveGlbByColor'))
   GM_registerMenuCommand('Herosaver: Save GLB', () => run('saveGlb'))
   GM_registerMenuCommand('Herosaver: Save GLB (material families)', () => run('saveGlbByFamily'))
+  GM_registerMenuCommand('Herosaver: Probe materials (debug)', () => run('saveMaterialProbe'))
   GM_registerMenuCommand('Herosaver: Save JSON', () => run('saveJson'))
   GM_registerMenuCommand('Herosaver: Save Textures', () => run('saveTextures'))
 
@@ -114,6 +115,7 @@
     body.appendChild(makeBtn('Save GLB (colors)', 'saveGlbByColor', false))
     body.appendChild(makeBtn('Save GLB', 'saveGlb', false))
     body.appendChild(makeBtn('Save GLB (materials)', 'saveGlbByFamily', false))
+    body.appendChild(makeBtn('Probe materials', 'saveMaterialProbe', false))
     body.appendChild(makeBtn('Save Textures', 'saveTextures', false))
     body.appendChild(makeBtn('Save JSON', 'saveJson', false))
 
