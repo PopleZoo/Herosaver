@@ -88,10 +88,9 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     return accessors.length - 1
   }
 
-  // One mesh + node per group, so Blender creates a separate object for each
-  // (easy to attach a different shader per color).
-  const meshesJson = []
-  const nodesJson = []
+  // All groups live in one mesh as separate primitives (one material slot
+  // each), so the imported object can be split up in Blender as wanted.
+  const primitives = []
   const materialsJson = []
   const imagesJson = []
   const texturesJson = []
@@ -181,23 +180,19 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     }
     materialsJson.push(material)
 
-    meshesJson.push({
-      name: group.name,
-      primitives: [{
-        attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
-        indices: idxAcc,
-        material: materialsJson.length - 1
-      }]
+    primitives.push({
+      attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
+      indices: idxAcc,
+      material: materialsJson.length - 1
     })
-    nodesJson.push({ mesh: meshesJson.length - 1, name: group.name })
   }
 
   const json = {
     asset: { version: '2.0', generator: 'Herosaver' },
     scene: 0,
-    scenes: [{ nodes: nodesJson.map((_, i) => i) }],
-    nodes: nodesJson,
-    meshes: meshesJson,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name }],
+    meshes: [{ name, primitives }],
     materials: materialsJson,
     buffers: [{ byteLength: offset }],
     bufferViews,
