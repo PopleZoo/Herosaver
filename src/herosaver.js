@@ -523,7 +523,6 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
   const canvas = readTargetToCanvas(colorTarget)
   bakeEyes(canvas)
   const colorPixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
-  const colorImage = canvas.toDataURL('image/png')
 
   // Physical data per part, to tell metal from cloth.
   const bake = getColorBake()
@@ -648,6 +647,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
+      isMetal: surface === 'metal',
       metallic: metal === null ? fallback.metallic : metal,
       roughness: canBeShiny
         ? Math.min(rough === null ? fallback.roughness : rough, fallback.roughness)
@@ -785,6 +785,40 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
   }
 
   cleanMaterials()
+
+  // Neutralize the albedo of metal surfaces: HeroForge bakes a dark, tinted
+  // color there, and a metal's base color tints its reflections - which made
+  // the armor look green instead of silver. Lift those texels to light grey.
+  const atlasCtx = canvas.getContext('2d')
+  const atlasImage = atlasCtx.getImageData(0, 0, canvas.width, canvas.height)
+  const atlasData = atlasImage.data
+  for (const t of triangles) {
+    const meta = materialsMeta.get(t.material)
+    if (!meta || !meta.isMetal || !t.uvs) continue
+    const p = t.uvs.map(uv => [uv[0] * canvas.width, uv[1] * canvas.height])
+    const minX = Math.max(0, Math.floor(Math.min(p[0][0], p[1][0], p[2][0])))
+    const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(p[0][0], p[1][0], p[2][0])))
+    const minY = Math.max(0, Math.floor(Math.min(p[0][1], p[1][1], p[2][1])))
+    const maxY = Math.min(canvas.height - 1, Math.ceil(Math.max(p[0][1], p[1][1], p[2][1])))
+    const d = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])
+    if (Math.abs(d) < 1e-9) continue
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const w0 = ((p[1][0] - x) * (p[2][1] - y) - (p[2][0] - x) * (p[1][1] - y)) / d
+        const w1 = ((p[2][0] - x) * (p[0][1] - y) - (p[0][0] - x) * (p[2][1] - y)) / d
+        const w2 = 1 - w0 - w1
+        if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue
+        const o = (y * canvas.width + x) * 4
+        const l = 0.2126 * atlasData[o] + 0.7152 * atlasData[o + 1] + 0.0722 * atlasData[o + 2]
+        const grey = Math.min(255, 130 + l * 0.4)
+        atlasData[o] = grey
+        atlasData[o + 1] = grey
+        atlasData[o + 2] = grey
+      }
+    }
+  }
+  atlasCtx.putImageData(atlasImage, 0, 0)
+  const colorImage = canvas.toDataURL('image/png')
 
   const materials = [...materialsMeta.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
