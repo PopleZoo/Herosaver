@@ -656,6 +656,46 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     return entriesByMesh.get(meshName)
   }
 
+  // Smooth the assignment afterwards: color matching alone can flip between
+  // two similar paints on every triangle, which shows as faceted shading.
+  const smoothMaterials = (passes = 2) => {
+    const key = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
+    const cornerKeys = triangles.map(t => t.vertices.map(key))
+    const edgeMap = new Map()
+    cornerKeys.forEach((keys, i) => {
+      for (let e = 0; e < 3; e++) {
+        const a = keys[e]
+        const b = keys[(e + 1) % 3]
+        const k = a < b ? a + '|' + b : b + '|' + a
+        let list = edgeMap.get(k)
+        if (!list) { list = []; edgeMap.set(k, list) }
+        list.push(i)
+      }
+    })
+
+    for (let pass = 0; pass < passes; pass++) {
+      const next = triangles.map(t => t.material)
+      cornerKeys.forEach((keys, i) => {
+        const counts = {}
+        for (let e = 0; e < 3; e++) {
+          const a = keys[e]
+          const b = keys[(e + 1) % 3]
+          const k = a < b ? a + '|' + b : b + '|' + a
+          for (const j of edgeMap.get(k) || []) {
+            if (j === i) continue
+            const m = triangles[j].material
+            counts[m] = (counts[m] || 0) + 1
+          }
+        }
+        let best = triangles[i].material
+        let bestCount = counts[best] || 0
+        for (const m in counts) if (counts[m] > bestCount) { bestCount = counts[m]; best = m }
+        next[i] = best
+      })
+      triangles.forEach((t, i) => { t.material = next[i] })
+    }
+  }
+
   // Assign every triangle to the closest paint of its mesh (by color); fall
   // back to the surface family, then to the baked physical atlas stats.
   const width = canvas.width
@@ -690,6 +730,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const family = meanMetal >= 0.6 ? 'metal' : meanRough >= 0.75 ? 'cloth' : 'plastic'
     t.material = addMaterial(family, familyPbr(family))
   }
+
+  smoothMaterials()
 
   const materials = [...materialsMeta.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
