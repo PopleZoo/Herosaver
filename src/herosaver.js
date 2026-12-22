@@ -443,25 +443,25 @@ const collectTriangles = group => {
 // clearcoat gives paint/plastic/gem materials the glossy top layer that makes
 // them read as coated rather than matte clay.
 const FAMILY_PBR = {
-  skin: { metallic: 0, roughness: 0.55, clearcoat: 0.15 },
+  skin: { metallic: 0, roughness: 0.55, clearcoat: 0.05 },
   fur: { metallic: 0, roughness: 0.8, clearcoat: 0 },
-  hair: { metallic: 0, roughness: 0.45, clearcoat: 0.35 },
+  hair: { metallic: 0, roughness: 0.45, clearcoat: 0.3 },
   cloth: { metallic: 0, roughness: 0.85, clearcoat: 0 },
-  leather: { metallic: 0, roughness: 0.6, clearcoat: 0.3 },
+  leather: { metallic: 0, roughness: 0.6, clearcoat: 0 },
   metal: { metallic: 1, roughness: 0.35, clearcoat: 0 },
-  bone: { metallic: 0, roughness: 0.4, clearcoat: 0.3 },
+  bone: { metallic: 0, roughness: 0.4, clearcoat: 0.2 },
   eyes: { metallic: 0, roughness: 0.25, clearcoat: 0.8 },
-  teeth: { metallic: 0, roughness: 0.3, clearcoat: 0.5 },
+  teeth: { metallic: 0, roughness: 0.3, clearcoat: 0.4 },
   gem: { metallic: 0.3, roughness: 0.1, clearcoat: 1 },
   glass: { metallic: 0, roughness: 0.05, clearcoat: 1 },
   flame: { metallic: 0, roughness: 0.4, clearcoat: 0 },
-  paint: { metallic: 0, roughness: 0.5, clearcoat: 0.4 },
-  wood: { metallic: 0, roughness: 0.7, clearcoat: 0.2 },
-  stone: { metallic: 0, roughness: 0.9, clearcoat: 0.1 },
-  plastic: { metallic: 0, roughness: 0.4, clearcoat: 0.7 },
+  paint: { metallic: 0, roughness: 0.5, clearcoat: 0.3 },
+  wood: { metallic: 0, roughness: 0.7, clearcoat: 0.1 },
+  stone: { metallic: 0, roughness: 0.9, clearcoat: 0 },
+  plastic: { metallic: 0, roughness: 0.4, clearcoat: 0.6 },
   paper: { metallic: 0, roughness: 0.9, clearcoat: 0 },
-  generic: { metallic: 0, roughness: 0.6, clearcoat: 0.2 },
-  unpainted: { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
+  generic: { metallic: 0, roughness: 0.6, clearcoat: 0.1 },
+  unpainted: { metallic: 0, roughness: 0.6, clearcoat: 0.1 }
 }
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
