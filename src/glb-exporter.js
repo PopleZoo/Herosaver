@@ -55,10 +55,13 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
   if (materialSpecs) {
     groups = materialSpecs.map(spec => ({ ...spec, triangles: [] }))
     const byName = new Map(groups.map(g => [g.name, g]))
+    let unmatched = 0
     for (const t of triangles) {
       const g = byName.get(t.material)
       if (g) g.triangles.push(t)
+      else unmatched++
     }
+    if (unmatched) console.warn('[Herosaver] triangles without a material group:', unmatched)
   } else {
     groups = [{ name, image: images.baseColor, metallicRoughness: images.metallicRoughness, sheen: images.sheen, triangles }]
   }

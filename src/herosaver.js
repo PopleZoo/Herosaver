@@ -553,9 +553,13 @@ window.saveGlbByFamily = subdivisions => {
   // One material per paint, named after it. Falls back to the surface family,
   // then to the baked physical atlas stats for parts with no paint entries.
   const materialsMeta = new Map()
+  const addMaterial = (name, pbr) => {
+    if (!materialsMeta.has(name)) materialsMeta.set(name, pbr)
+    return name
+  }
   const materialOf = meshName => {
-    if (/^eye/.test(meshName)) return 'eyes'
-    if (/^teeth/.test(meshName)) return 'teeth'
+    if (/^eye/.test(meshName)) return addMaterial('eyes', familyPbr('eyes'))
+    if (/^teeth/.test(meshName)) return addMaterial('teeth', familyPbr('teeth'))
 
     const ids = meshPaintIds(meshName)
     if (ids.length) {
