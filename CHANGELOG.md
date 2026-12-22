@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `herosaver-documenter.user.js`: a standalone debug userscript that walks the
+  HeroForge object graph (CK, HF, scene or window) and downloads it as JSON, so
+  the app's internals can be searched offline.
 - "Save GLB" export back (glTF binary, single file): base color atlas,
   metallic/roughness repacked from the physical atlas and sheen via
   `KHR_materials_sheen`. glTF is the only format Blender imports with PBR
