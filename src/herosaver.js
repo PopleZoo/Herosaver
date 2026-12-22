@@ -641,10 +641,16 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const stops = (def.gradientHSV || [])
       .filter(stop => Array.isArray(stop) && stop.length >= 3)
       .map(([h, s, v]) => hsvToRgb(h, s, v))
+    // Metal/gem/glass keep their paint metallic values but with the family's
+    // roughness as a ceiling - HeroForge's paint roughness averages high and
+    // makes metals look satin. Everything else keeps its matte response.
+    const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
       metallic: metal === null ? fallback.metallic : metal,
-      roughness: rough === null ? fallback.roughness : rough,
+      roughness: canBeShiny
+        ? Math.min(rough === null ? fallback.roughness : rough, fallback.roughness)
+        : (rough === null ? fallback.roughness : rough),
       clearcoat: fallback.clearcoat,
       stops
     }
