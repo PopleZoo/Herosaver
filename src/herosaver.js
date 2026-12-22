@@ -522,6 +522,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
 
   const canvas = readTargetToCanvas(colorTarget)
   bakeEyes(canvas)
+  const colorPixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
   const colorImage = canvas.toDataURL('image/png')
 
   // Physical data per part, to tell metal from cloth.
@@ -585,60 +586,110 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     return ids
   }
 
-  const dominant = ids => {
-    const counts = {}
-    for (const id of ids) counts[id] = (counts[id] || 0) + 1
-    return Number(Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0])
+  const hsvToRgb = (h, s, v) => {
+    const i = Math.floor(h * 6)
+    const f = h * 6 - i
+    const p = v * (1 - s)
+    const q = v * (1 - f * s)
+    const w = v * (1 - (1 - f) * s)
+    switch (i % 6) {
+      case 0: return [v, w, p]
+      case 1: return [q, v, p]
+      case 2: return [p, v, w]
+      case 3: return [p, q, v]
+      case 4: return [w, p, v]
+      default: return [v, p, q]
+    }
   }
 
-  // One material per paint, named after it. Falls back to the surface family,
-  // then to the baked physical atlas stats for parts with no paint entries.
+  // Compare colors ignoring overall brightness (the atlas carries baked
+  // shading), so a shaded texel still matches its paint.
+  const normalizeColor = c => {
+    const m = Math.max(c[0], c[1], c[2], 1e-6)
+    return [c[0] / m, c[1] / m, c[2] / m]
+  }
+  const colorDistance = (a, b) => {
+    const na = normalizeColor(a)
+    const nb = normalizeColor(b)
+    return Math.hypot(na[0] - nb[0], na[1] - nb[1], na[2] - nb[2])
+  }
+
+  // Every paint gets one material. Paints sharing a display name stay unique
+  // by appending their id.
+  const nameCount = {}
+  const allIds = new Set()
+  for (const t of triangles) for (const id of meshPaintIds(t.meshName)) allIds.add(id)
+  for (const id of allIds) {
+    const def = paintDef(id)
+    if (def && def.name) nameCount[def.name] = (nameCount[def.name] || 0) + 1
+  }
+
   const materialsMeta = new Map()
   const addMaterial = (name, pbr) => {
     if (!materialsMeta.has(name)) materialsMeta.set(name, pbr)
     return name
   }
-  const materialOf = meshName => {
-    if (/^eye/.test(meshName)) return addMaterial('eyes', familyPbr('eyes'))
-    if (/^teeth/.test(meshName)) return addMaterial('teeth', familyPbr('teeth'))
 
-    const ids = meshPaintIds(meshName)
-    if (ids.length) {
-      const def = paintDef(dominant(ids))
-      if (def && def.name) {
-        if (!materialsMeta.has(def.name)) {
-          const avg = arr => Array.isArray(arr) && arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null
-          const fallback = familyPbr(surfaceNameOf(dominant(ids)) || 'generic')
-          const rough = avg(def.rough)
-          const metal = avg(def.metal)
-          materialsMeta.set(def.name, {
-            metallic: metal === null ? fallback.metallic : metal,
-            roughness: rough === null ? fallback.roughness : rough,
-            clearcoat: fallback.clearcoat
-          })
+  const paintEntry = id => {
+    const def = paintDef(id) || {}
+    const baseName = def.name || ('paint_' + id)
+    const name = nameCount[baseName] > 1 ? `${baseName} (${id})` : baseName
+    const avg = arr => Array.isArray(arr) && arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null
+    const fallback = familyPbr(surfaceNameOf(id) || 'generic')
+    const rough = avg(def.rough)
+    const metal = avg(def.metal)
+    const stops = (def.gradientHSV || [])
+      .filter(stop => Array.isArray(stop) && stop.length >= 3)
+      .map(([h, s, v]) => hsvToRgb(h, s, v))
+    return {
+      name,
+      metallic: metal === null ? fallback.metallic : metal,
+      roughness: rough === null ? fallback.roughness : rough,
+      clearcoat: fallback.clearcoat,
+      stops
+    }
+  }
+
+  const entriesByMesh = new Map()
+  const entriesFor = meshName => {
+    if (!entriesByMesh.has(meshName)) entriesByMesh.set(meshName, meshPaintIds(meshName).map(paintEntry))
+    return entriesByMesh.get(meshName)
+  }
+
+  // Assign every triangle to the closest paint of its mesh (by color); fall
+  // back to the surface family, then to the baked physical atlas stats.
+  const width = canvas.width
+  const height = canvas.height
+  for (const t of triangles) {
+    if (/^eye/.test(t.meshName)) { t.material = addMaterial('eyes', familyPbr('eyes')); continue }
+    if (/^teeth/.test(t.meshName)) { t.material = addMaterial('teeth', familyPbr('teeth')); continue }
+
+    const entries = entriesFor(t.meshName)
+    if (entries.length && t.uvs) {
+      const u = (t.uvs[0][0] + t.uvs[1][0] + t.uvs[2][0]) / 3
+      const v = (t.uvs[0][1] + t.uvs[1][1] + t.uvs[2][1]) / 3
+      const x = Math.min(width - 1, Math.max(0, Math.floor(u * width)))
+      const y = Math.min(height - 1, Math.max(0, Math.floor(v * height)))
+      const o = (y * width + x) * 4
+      const color = [colorPixels[o] / 255, colorPixels[o + 1] / 255, colorPixels[o + 2] / 255]
+
+      let best = null
+      let bestDistance = Infinity
+      for (const entry of entries) {
+        for (const stop of entry.stops) {
+          const d = colorDistance(color, stop)
+          if (d < bestDistance) { bestDistance = d; best = entry }
         }
-        return def.name
       }
-
-      const names = ids.map(surfaceNameOf).filter(Boolean)
-      if (names.length) {
-        const counts = {}
-        for (const n of names) counts[n] = (counts[n] || 0) + 1
-        const family = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]
-        if (!materialsMeta.has(family)) materialsMeta.set(family, familyPbr(family))
-        return family
-      }
+      if (best) { t.material = addMaterial(best.name, best); continue }
     }
 
-    const s = partStats.get(meshName)
+    const s = partStats.get(t.meshName)
     const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
     const meanRough = s && s.n ? s.rough / s.n / 255 : 1
     const family = meanMetal >= 0.6 ? 'metal' : meanRough >= 0.75 ? 'cloth' : 'plastic'
-    if (!materialsMeta.has(family)) materialsMeta.set(family, familyPbr(family))
-    return family
+    t.material = addMaterial(family, familyPbr(family))
   }
-
-  for (const t of triangles) t.material = materialOf(t.meshName)
 
   const materials = [...materialsMeta.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
