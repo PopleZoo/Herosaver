@@ -713,11 +713,21 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       const o = (y * width + x) * 4
       const color = [colorPixels[o] / 255, colorPixels[o + 1] / 255, colorPixels[o + 2] / 255]
 
+      // Metalness at the same texel, to keep metal paints off non-metal
+      // surfaces (e.g. leather straps) and vice versa.
+      let metalness = null
+      if (physicalPixels) {
+        const px = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
+        const py = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
+        metalness = physicalPixels[(py * pw + px) * 4 + 1] / 255
+      }
+
       let best = null
       let bestDistance = Infinity
       for (const entry of entries) {
         for (const stop of entry.stops) {
-          const d = colorDistance(color, stop)
+          let d = colorDistance(color, stop)
+          if (metalness !== null) d += Math.abs(metalness - entry.metallic) * 0.4
           if (d < bestDistance) { bestDistance = d; best = entry }
         }
       }
