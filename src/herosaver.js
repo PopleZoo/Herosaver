@@ -667,18 +667,33 @@ window.saveGlbByColor = (subdivisions, levels = 6) => {
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_colors.glb`)
 }
 
-// Material families: HeroForge's shaders encode metal / cloth / hair / skin
-// response in the physical atlas. Split the model into a few semantic families,
-// each with hand-tuned PBR factors, so each can get its own shader in Blender.
+// Material families. HeroForge classifies every paint by a surface type
+// (CK.Options.shaders[id].surfaceID -> CK.Options.surfaces[id].name): metal,
+// skin, cloth, hair, leather, gem, bone, fur, ... Each family gets hand-tuned
+// PBR factors so it can be restyled independently in Blender.
 const FAMILY_PBR = {
-  skin: { metallic: 0, roughness: 0.6 },
+  skin: { metallic: 0, roughness: 0.55 },
+  fur: { metallic: 0, roughness: 0.8 },
+  hair: { metallic: 0, roughness: 0.45 },
+  cloth: { metallic: 0, roughness: 0.85 },
+  leather: { metallic: 0, roughness: 0.6 },
+  metal: { metallic: 1, roughness: 0.35 },
+  bone: { metallic: 0, roughness: 0.4 },
   eyes: { metallic: 0, roughness: 0.25 },
   teeth: { metallic: 0, roughness: 0.3 },
-  hair: { metallic: 0, roughness: 0.4 },
-  metal: { metallic: 1, roughness: 0.35 },
-  cloth: { metallic: 0, roughness: 0.85 },
-  plastic: { metallic: 0, roughness: 0.45 }
+  gem: { metallic: 0.3, roughness: 0.1 },
+  glass: { metallic: 0, roughness: 0.05 },
+  flame: { metallic: 0, roughness: 0.4 },
+  paint: { metallic: 0, roughness: 0.5 },
+  wood: { metallic: 0, roughness: 0.7 },
+  stone: { metallic: 0, roughness: 0.9 },
+  plastic: { metallic: 0, roughness: 0.4 },
+  paper: { metallic: 0, roughness: 0.9 },
+  generic: { metallic: 0, roughness: 0.6 },
+  unpainted: { metallic: 0, roughness: 0.6 }
 }
+
+const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6 }
 
 // export character as GLB split into material families (metal, cloth, hair,
 // skin, eyes, teeth, plastic), each a separate material with the shared color
@@ -729,12 +744,47 @@ window.saveGlbByFamily = subdivisions => {
     }
   }
 
+  // HeroForge's own classification: every paint has a surface type
+  // (CK.Options.shaders[id].surfaceID -> CK.Options.surfaces[id].name).
+  const paintSurfaces = meshName => {
+    const options = window.CK.Options
+    const shaders = options && options.shaders
+    const surfaces = options && options.surfaces
+    if (!shaders || !surfaces) return []
+
+    const ids = new Set()
+    const paints = (character.data.paints && character.data.paints[meshName]) || {}
+    for (const k in paints) {
+      if (typeof paints[k] === 'number' && paints[k] >= 0) ids.add(paints[k])
+    }
+    const byIntent = (character.data.paintByIntent && character.data.paintByIntent[meshName]) || {}
+    for (const k in byIntent) {
+      const v = byIntent[k]
+      if (Array.isArray(v) && v[0] >= 0) ids.add(v[0])
+    }
+
+    const names = []
+    for (const id of ids) {
+      const shader = shaders[id]
+      const surface = shader && surfaces[shader.surfaceID]
+      if (surface && surface.name) names.push(surface.name)
+    }
+    return names
+  }
+
   const familyOf = meshName => {
     if (/^eye/.test(meshName)) return 'eyes'
     if (/^teeth/.test(meshName)) return 'teeth'
-    if (/^(face|humanEar|humanTongue)/.test(meshName)) return 'skin'
-    if (/^eyebrow/.test(meshName)) return 'hair'
 
+    // Most-used HeroForge surface among this mesh's paints.
+    const names = paintSurfaces(meshName)
+    if (names.length) {
+      const counts = {}
+      for (const n of names) counts[n] = (counts[n] || 0) + 1
+      return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]
+    }
+
+    // Fallback for unnamed meshes: baked physical atlas stats.
     const s = partStats.get(meshName)
     const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
     const meanRough = s && s.n ? s.rough / s.n / 255 : 1
@@ -750,12 +800,10 @@ window.saveGlbByFamily = subdivisions => {
   }
   console.log(`[Herosaver] material families: ${[...families].sort().join(', ')}`)
 
-  const materials = [...families].sort().map(name => ({
-    name,
-    image: colorImage,
-    metallic: FAMILY_PBR[name].metallic,
-    roughness: FAMILY_PBR[name].roughness
-  }))
+  const materials = [...families].sort().map(name => {
+    const pbr = familyPbr(name)
+    return { name, image: colorImage, metallic: pbr.metallic, roughness: pbr.roughness }
+  })
 
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
 }
