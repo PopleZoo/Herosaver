@@ -464,11 +464,49 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6 }
 
+// Nudge each part outward along its own normals so overlapping HeroForge
+// layers stop z-fighting. Smaller parts (overlays: decals, eyes, trim) move
+// further than the big base meshes, so they end up in front.
+const offsetParts = (triangles, strength) => {
+  if (!strength) return
+
+  const key = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
+  const byPart = new Map()
+  for (const t of triangles) {
+    let list = byPart.get(t.meshName)
+    if (!list) { list = []; byPart.set(t.meshName, list) }
+    list.push(t)
+  }
+
+  const parts = [...byPart.values()].sort((a, b) => b.length - a.length) // largest first
+  parts.forEach((list, rank) => {
+    // Largest part: 10% of the strength. Smallest part: the full strength.
+    const offset = strength * (0.1 + 0.9 * (parts.length - 1 - rank) / Math.max(1, parts.length - 1))
+
+    const sums = new Map()
+    for (const { vertices, normal } of list) {
+      for (const v of vertices) {
+        const k = key(v)
+        const acc = sums.get(k)
+        if (acc) { acc[0] += normal[0]; acc[1] += normal[1]; acc[2] += normal[2] } else sums.set(k, [normal[0], normal[1], normal[2]])
+      }
+    }
+
+    for (const t of list) {
+      t.vertices = t.vertices.map(v => {
+        const n = sums.get(key(v))
+        const len = Math.hypot(n[0], n[1], n[2]) || 1
+        return [v[0] + n[0] / len * offset, v[1] + n[1] / len * offset, v[2] + n[2] / len * offset]
+      })
+    }
+  })
+}
+
 // export character as GLB split into one material per HeroForge paint (named
 // after the paint, e.g. "Autumn Spirit"), each with the shared color atlas and
 // the paint's own metallic/roughness values. Parts without paint entries fall
 // back to their surface family or the baked physical atlas.
-window.saveGlbByFamily = subdivisions => {
+window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
   const base = getFileBase()
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
@@ -478,6 +516,7 @@ window.saveGlbByFamily = subdivisions => {
 
   const group = process(character, subdivisions, !!character.data.mirroredPose)
   const triangles = removeCubeTriangles(collectTriangles(group))
+  offsetParts(triangles, offsetStrength)
 
   const canvas = readTargetToCanvas(colorTarget)
   bakeEyes(canvas)
