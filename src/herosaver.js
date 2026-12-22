@@ -662,9 +662,10 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     return entriesByMesh.get(meshName)
   }
 
-  // Smooth the assignment afterwards: color matching alone can flip between
-  // two similar paints on every triangle, which shows as faceted shading.
-  const smoothMaterials = (passes = 2) => {
+  // Clean the assignment afterwards: color matching alone can flip between
+  // two similar paints on every triangle (faceted shading), and tiny
+  // disconnected specks of one paint survive smoothing.
+  const cleanMaterials = (passes = 2, minIsland = 20) => {
     const key = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
     const cornerKeys = triangles.map(t => t.vertices.map(key))
     const edgeMap = new Map()
@@ -678,27 +679,62 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         list.push(i)
       }
     })
+    const neighbours = i => {
+      const keys = cornerKeys[i]
+      const out = []
+      for (let e = 0; e < 3; e++) {
+        const a = keys[e]
+        const b = keys[(e + 1) % 3]
+        const k = a < b ? a + '|' + b : b + '|' + a
+        for (const j of edgeMap.get(k) || []) if (j !== i) out.push(j)
+      }
+      return out
+    }
 
+    // Majority smoothing (hysteresis: a triangle only switches when its
+    // neighbours clearly outvote its own paint).
     for (let pass = 0; pass < passes; pass++) {
       const next = triangles.map(t => t.material)
-      cornerKeys.forEach((keys, i) => {
+      for (let i = 0; i < triangles.length; i++) {
         const counts = {}
-        for (let e = 0; e < 3; e++) {
-          const a = keys[e]
-          const b = keys[(e + 1) % 3]
-          const k = a < b ? a + '|' + b : b + '|' + a
-          for (const j of edgeMap.get(k) || []) {
-            if (j === i) continue
-            const m = triangles[j].material
-            counts[m] = (counts[m] || 0) + 1
-          }
+        for (const j of neighbours(i)) {
+          const m = triangles[j].material
+          counts[m] = (counts[m] || 0) + 1
         }
         let best = triangles[i].material
         let bestCount = counts[best] || 0
         for (const m in counts) if (counts[m] > bestCount) { bestCount = counts[m]; best = m }
         next[i] = best
-      })
+      }
       triangles.forEach((t, i) => { t.material = next[i] })
+    }
+
+    // Merge tiny islands into their dominant neighbour material.
+    const visited = new Uint8Array(triangles.length)
+    for (let start = 0; start < triangles.length; start++) {
+      if (visited[start]) continue
+      const material = triangles[start].material
+      const component = []
+      const stack = [start]
+      visited[start] = 1
+      while (stack.length) {
+        const i = stack.pop()
+        component.push(i)
+        for (const j of neighbours(i)) {
+          if (!visited[j] && triangles[j].material === material) { visited[j] = 1; stack.push(j) }
+        }
+      }
+      if (component.length >= minIsland) continue
+
+      const counts = {}
+      for (const i of component) {
+        for (const j of neighbours(i)) {
+          if (triangles[j].material === material) continue
+          counts[triangles[j].material] = (counts[triangles[j].material] || 0) + 1
+        }
+      }
+      const best = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]
+      if (best) for (const i of component) triangles[i].material = best
     }
   }
 
@@ -747,7 +783,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     t.material = addMaterial(family, familyPbr(family))
   }
 
-  smoothMaterials()
+  cleanMaterials()
 
   const materials = [...materialsMeta.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
