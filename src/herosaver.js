@@ -635,16 +635,22 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const baseName = def.name || ('paint_' + id)
     const name = nameCount[baseName] > 1 ? `${baseName} (${id})` : baseName
     const avg = arr => Array.isArray(arr) && arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null
-    const fallback = familyPbr(surfaceNameOf(id) || 'generic')
+    const surface = surfaceNameOf(id)
+    const fallback = familyPbr(surface || 'generic')
     const rough = avg(def.rough)
     const metal = avg(def.metal)
     const stops = (def.gradientHSV || [])
       .filter(stop => Array.isArray(stop) && stop.length >= 3)
       .map(([h, s, v]) => hsvToRgb(h, s, v))
+
+    // Only metal/gem/glass surfaces may be metallic or glossy - leather,
+    // cloth, skin etc. keep the family's matte values even if the paint
+    // definition says otherwise (e.g. shiny leather paints).
+    const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
-      metallic: metal === null ? fallback.metallic : metal,
-      roughness: rough === null ? fallback.roughness : rough,
+      metallic: canBeShiny ? (metal === null ? fallback.metallic : metal) : fallback.metallic,
+      roughness: canBeShiny ? (rough === null ? fallback.roughness : rough) : Math.max(rough === null ? 0 : rough, fallback.roughness),
       clearcoat: fallback.clearcoat,
       stops
     }
