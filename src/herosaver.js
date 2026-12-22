@@ -641,10 +641,22 @@ window.saveGlbByColor = (subdivisions, levels = 6) => {
 
   console.log(`[Herosaver] color groups: ${groups.size}`)
 
+  // The UVs are atlas-space, so the same physical (metallic/roughness) and
+  // sheen atlases apply to every group - without them the groups look flat.
+  let metallicRoughness
+  let sheen
+  const bake = getColorBake()
+  const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
+  if (physicalTarget && physicalTarget.texture) {
+    const physical = readTargetToCanvas(physicalTarget)
+    sheen = extractSheen(physical).toDataURL('image/png')
+    metallicRoughness = repackMetallicRoughness(physical).toDataURL('image/png')
+  }
+
   const materials = []
   for (const [name, { color, triangles: list }] of groups) {
     const texture = buildGroupTexture(list, atlasPixels, canvas.width, canvas.height)
-    materials.push({ name, color, image: texture.toDataURL('image/png') })
+    materials.push({ name, color, image: texture.toDataURL('image/png'), metallicRoughness, sheen })
   }
 
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_colors.glb`)

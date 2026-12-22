@@ -92,9 +92,15 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
   const texturesJson = []
   const extensionsUsed = new Set()
 
+  // Identical data URIs (e.g. one shared metallic/roughness atlas across all
+  // color groups) are only embedded once.
+  const textureByUri = new Map()
   const addTexture = uri => {
+    const existing = textureByUri.get(uri)
+    if (existing !== undefined) return existing
     imagesJson.push({ uri })
     texturesJson.push({ source: imagesJson.length - 1, sampler: 0 })
+    textureByUri.set(uri, texturesJson.length - 1)
     return texturesJson.length - 1
   }
 
