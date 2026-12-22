@@ -1,14 +1,30 @@
+bl_info = {
+    'name': 'Arcane Paint (Herosaver)',
+    'author': 'PopleZoo',
+    'version': (1, 0, 0),
+    'blender': (4, 2, 0),
+    'location': 'View3D > Sidebar > Herosaver',
+    'description': 'Wraps Herosaver GLB materials in an Arcane-style painterly shader',
+    'category': 'Material'
+}
+
 """Arcane-style painterly shader for Herosaver GLB imports.
 
-Usage in Blender (5.x):
+Install (Blender 4.2+ / 5.x):
+  Edit > Preferences > Add-ons > dropdown (top right) > Install from Disk...
+  pick this file, then enable "Arcane Paint (Herosaver)".
+
+Usage:
   1. Import a Herosaver GLB (File > Import > glTF).
-  2. Open the Scripting workspace, load this file and press Run Script.
+  2. Open the 3D viewport sidebar (N) > Herosaver tab > Apply Arcane Paint.
+
+It can also still be run directly from the Scripting workspace (Run Script).
 
 Every material that uses an image texture gets wrapped in an "Arcane Paint"
 node group: the texture is kept as base color, with a subtle painterly hue
 variation, a brush-like bump, a fresnel rim light, and the material's imported
-metallic/roughness/sheen values preserved. Materials are then left fully
-editable - the group is a normal node you can open and tweak.
+metallic/roughness/sheen values preserved. The group is a normal node you can
+open and tweak.
 """
 
 import bpy
@@ -161,14 +177,59 @@ def apply_to_material(mat, group):
     return True
 
 
-def main():
+def apply_all():
     group = build_group()
     applied = 0
     for mat in bpy.data.materials:
         if apply_to_material(mat, group):
             applied += 1
     print(f'[Arcane Paint] applied to {applied} material(s)')
+    return applied
+
+
+# ─── Add-on registration ──────────────────────────────────────────────────
+
+class ARCANE_OT_apply_paint(bpy.types.Operator):
+    bl_idname = 'arcane.apply_paint'
+    bl_label = 'Apply Arcane Paint'
+    bl_description = 'Wrap every material in an Arcane-style painterly shader'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        count = apply_all()
+        self.report({'INFO'}, f'Arcane Paint applied to {count} material(s)')
+        return {'FINISHED'}
+
+
+class ARCANE_PT_panel(bpy.types.Panel):
+    bl_label = 'Arcane Paint'
+    bl_idname = 'ARCANE_PT_panel'
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Herosaver'
+
+    def draw(self, context):
+        self.layout.operator('arcane.apply_paint', text='Apply Arcane Paint')
+
+
+CLASSES = (ARCANE_OT_apply_paint, ARCANE_PT_panel)
+
+
+def register():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+
+
+def unregister():
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)
 
 
 if __name__ == '__main__':
-    main()
+    # Running from the Scripting workspace: apply immediately.
+    if 'register' in globals() and hasattr(bpy.types, 'Operator'):
+        try:
+            register()
+        except ValueError:
+            pass
+    apply_all()
