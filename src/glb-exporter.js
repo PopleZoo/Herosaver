@@ -28,6 +28,11 @@ const align4 = n => (n + 3) & ~3
 const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
 const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
 
+// The export pipeline works Z-up (rotated for printing), glTF is Y-up.
+// Rotating -90° about X keeps the winding intact and makes Blender (which
+// converts back to Z-up) show the model upright.
+const toYUp = v => [v[0], v[2], -v[1]]
+
 export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
   // Smooth normals: sum every face normal into the positions it touches.
   const normalSum = new Map()
@@ -133,12 +138,13 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     const min = [Infinity, Infinity, Infinity]
     const max = [-Infinity, -Infinity, -Infinity]
     verts.forEach(({ p, uv }, i) => {
-      positions.set(p, i * 3)
-      normals.set(smoothNormal(p), i * 3)
+      const position = toYUp(p)
+      positions.set(position, i * 3)
+      normals.set(toYUp(smoothNormal(p)), i * 3)
       texcoords.set(uv, i * 2)
       for (let k = 0; k < 3; k++) {
-        if (p[k] < min[k]) min[k] = p[k]
-        if (p[k] > max[k]) max[k] = p[k]
+        if (position[k] < min[k]) min[k] = position[k]
+        if (position[k] > max[k]) max[k] = position[k]
       }
     })
     const indexArray = new Uint32Array(indices)
