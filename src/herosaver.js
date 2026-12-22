@@ -823,7 +823,23 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         const w2 = 1 - w0 - w1
         if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue
         const o = (y * canvas.width + x) * 4
-        const l = 0.2126 * atlasData[o] + 0.7152 * atlasData[o + 1] + 0.0722 * atlasData[o + 2]
+        const r = atlasData[o]
+        const g = atlasData[o + 1]
+        const b = atlasData[o + 2]
+        // Only neutralize teal/green/blue tints - warm metals (bronze, gold)
+        // should keep their hue.
+        const max = Math.max(r, g, b)
+        const delta = max - Math.min(r, g, b)
+        let hue = 0
+        if (delta > 0) {
+          if (max === r) hue = 60 * (((g - b) / delta) % 6)
+          else if (max === g) hue = 60 * ((b - r) / delta + 2)
+          else hue = 60 * ((r - g) / delta + 4)
+        }
+        if (hue < 0) hue += 360
+        if (!(delta / (max || 1) > 0.15 && hue >= 90 && hue <= 270)) continue
+
+        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
         const grey = Math.min(255, 130 + l * 0.4)
         atlasData[o] = grey
         atlasData[o + 1] = grey
