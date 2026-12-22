@@ -448,7 +448,7 @@ const FAMILY_PBR = {
   hair: { metallic: 0, roughness: 0.45, clearcoat: 0.3 },
   cloth: { metallic: 0, roughness: 0.85, clearcoat: 0 },
   leather: { metallic: 0, roughness: 0.6, clearcoat: 0 },
-  metal: { metallic: 1, roughness: 0.25, clearcoat: 0 },
+  metal: { metallic: 1, roughness: 0.35, clearcoat: 0 },
   bone: { metallic: 0, roughness: 0.4, clearcoat: 0.2 },
   eyes: { metallic: 0, roughness: 0.25, clearcoat: 0.8 },
   teeth: { metallic: 0, roughness: 0.3, clearcoat: 0.4 },
@@ -648,9 +648,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
-      // Metal surfaces stay fully metallic - the paint average can come out
-      // below 1 and leaves them looking like painted plastic.
-      metallic: canBeShiny ? Math.max(metal === null ? 0 : metal, fallback.metallic) : (metal === null ? fallback.metallic : metal),
+      metallic: metal === null ? fallback.metallic : metal,
       roughness: canBeShiny
         ? Math.min(rough === null ? fallback.roughness : rough, fallback.roughness)
         : (rough === null ? fallback.roughness : rough),
