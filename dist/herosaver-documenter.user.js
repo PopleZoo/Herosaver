@@ -71,7 +71,9 @@
       if (repeat) entry.repeat = true
       entries.push(entry)
 
-      if (repeat || !value || typeof value !== 'object' || depth >= maxDepth) continue
+      // Functions carry properties too (CK and HF are functions), so recurse
+      // into them as well.
+      if (repeat || !value || (typeof value !== 'object' && typeof value !== 'function') || depth >= maxDepth) continue
       if (entry.dom || entry.texture) continue
 
       let keys = []
