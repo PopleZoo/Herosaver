@@ -98,10 +98,10 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
 
-  const dumpAndSave = (label, roots) => {
+  const dumpAndSave = (label, roots, options) => {
     console.log('[Documenter] dumping', label, '…')
     const started = Date.now()
-    const entries = dumpObjectGraph(roots)
+    const entries = dumpObjectGraph(roots, options)
     console.log(`[Documenter] ${label}: ${entries.length} entries in ${Date.now() - started}ms`)
     download(`heroforge-${label}.json`, JSON.stringify(entries, null, 1))
   }
@@ -125,7 +125,9 @@
   btn('Dump CK', () => dumpAndSave('CK', { CK: window.CK }))
   btn('Dump HF', () => dumpAndSave('HF', { HF: window.HF }))
   btn('Dump scene', () => dumpAndSave('scene', { scene: window.CK.scene }))
-  btn('Dump window', () => dumpAndSave('window', { window }))
+  // window has hundreds of native properties before the app globals, so the
+  // per-object child cap has to be much higher here.
+  btn('Dump window', () => dumpAndSave('window', { window }, { maxChildren: 2000, maxDepth: 10 }))
 
   document.body.appendChild(panel)
 })()
