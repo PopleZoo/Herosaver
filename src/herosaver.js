@@ -639,6 +639,23 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const rough = avg(def.rough)
     const metal = avg(def.metal)
     const sheen = avg(def.sheen)
+
+    // Emissive glow: `emissive` stops are 0..255, `emissiveHSV` stops are 0..1.
+    const emissive = (() => {
+      if (Array.isArray(def.emissive)) {
+        const stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3)
+        if (!stops.length) return null
+        const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+        return sum.map(x => x / stops.length / 255)
+      }
+      if (Array.isArray(def.emissiveHSV)) {
+        const stops = def.emissiveHSV.filter(s => Array.isArray(s) && s.length >= 3).map(([h, s, v]) => hsvToRgb(h, s, v))
+        if (!stops.length) return null
+        const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+        return sum.map(x => x / stops.length)
+      }
+      return null
+    })()
     const stops = (def.gradientHSV || [])
       .filter(stop => Array.isArray(stop) && stop.length >= 3)
       .map(([h, s, v]) => hsvToRgb(h, s, v))
@@ -652,6 +669,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
       sheen: sheen === null ? 0 : sheen,
+      emissive,
       stops
     }
   }
@@ -809,7 +827,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         metallic: isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2),
         roughness: isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5),
         clearcoat: pbr.clearcoat,
-        sheenFactor: pbr.sheen
+        sheenFactor: pbr.sheen,
+        emissive: pbr.emissive
       }
     })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)

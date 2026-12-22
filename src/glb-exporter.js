@@ -189,6 +189,9 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       }
       extensionsUsed.add('KHR_materials_clearcoat')
     }
+    if (group.emissive && group.emissive.some(x => x > 0.001)) {
+      material.emissiveFactor = group.emissive
+    }
     materialsJson.push(material)
 
     primitives.push({
