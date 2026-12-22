@@ -464,9 +464,10 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6 }
 
-// export character as GLB split into material families (metal, cloth, hair,
-// skin, eyes, teeth, plastic), each a separate material with the shared color
-// atlas and its own metallic/roughness values.
+// export character as GLB split into one material per HeroForge paint (named
+// after the paint, e.g. "Autumn Spirit"), each with the shared color atlas and
+// the paint's own metallic/roughness values. Parts without paint entries fall
+// back to their surface family or the baked physical atlas.
 window.saveGlbByFamily = subdivisions => {
   const base = getFileBase()
   const colorTarget = getColorAtlasTarget()
@@ -513,70 +514,90 @@ window.saveGlbByFamily = subdivisions => {
     }
   }
 
-  // HeroForge's own classification: every paint has a surface type
-  // (CK.Options.shaders[id].surfaceID -> CK.Options.surfaces[id].name).
-  // Custom user paints may live outside the preset table, so their definition
-  // is looked up in HF.UserPaints too, with a direct surface name as fallback.
-  const paintSurfaces = meshName => {
-    const options = window.CK.Options
-    const shaders = options && options.shaders
-    const surfaces = options && options.surfaces
-    if (!shaders || !surfaces) return []
+  // Paint definitions: the character carries its own shader table
+  // (CK.character.data.shaders[id] -> { name, surfaceID, rough, metal, ... }),
+  // the preset catalog lives in CK.Options.shaders and surface types in
+  // CK.Options.surfaces.
+  const paintTable = window.CK.Options
+  const catalog = (paintTable && paintTable.shaders) || {}
+  const surfaces = (paintTable && paintTable.surfaces) || {}
+  const localShaders = character.data.shaders || {}
+  const userPaints = (window.HF && window.HF.UserPaints) || {}
 
-    const userPaints = window.HF && window.HF.UserPaints
-    const ids = new Set()
+  const paintDef = id => localShaders[id] || catalog[id] || userPaints[id] || null
+
+  const surfaceNameOf = id => {
+    const def = paintDef(id)
+    const surface = def && def.surfaceID !== undefined && surfaces[def.surfaceID]
+    return (surface && surface.name) || (def && typeof def.surface === 'string' && def.surface) || null
+  }
+
+  const meshPaintIds = meshName => {
+    const ids = []
     const paints = (character.data.paints && character.data.paints[meshName]) || {}
-    for (const k in paints) {
-      if (typeof paints[k] === 'number' && paints[k] >= 0) ids.add(paints[k])
-    }
+    for (const k in paints) if (typeof paints[k] === 'number' && paints[k] >= 0) ids.push(paints[k])
     const byIntent = (character.data.paintByIntent && character.data.paintByIntent[meshName]) || {}
     for (const k in byIntent) {
       const v = byIntent[k]
-      if (Array.isArray(v) && v[0] >= 0) ids.add(v[0])
+      if (Array.isArray(v) && v[0] >= 0) ids.push(v[0])
     }
-
-    const names = []
-    for (const id of ids) {
-      const def = shaders[id] || (userPaints && userPaints[id])
-      const surface = def && def.surfaceID !== undefined && surfaces[def.surfaceID]
-      const surfaceName = (surface && surface.name) || (def && typeof def.surface === 'string' && def.surface)
-      if (surfaceName) names.push(surfaceName)
-    }
-    return names
+    return ids
   }
 
-  const familyOf = meshName => {
+  const dominant = ids => {
+    const counts = {}
+    for (const id of ids) counts[id] = (counts[id] || 0) + 1
+    return Number(Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0])
+  }
+
+  // One material per paint, named after it. Falls back to the surface family,
+  // then to the baked physical atlas stats for parts with no paint entries.
+  const materialsMeta = new Map()
+  const materialOf = meshName => {
     if (/^eye/.test(meshName)) return 'eyes'
     if (/^teeth/.test(meshName)) return 'teeth'
 
-    // Most-used HeroForge surface among this mesh's paints.
-    const names = paintSurfaces(meshName)
-    if (names.length) {
-      const counts = {}
-      for (const n of names) counts[n] = (counts[n] || 0) + 1
-      return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]
+    const ids = meshPaintIds(meshName)
+    if (ids.length) {
+      const def = paintDef(dominant(ids))
+      if (def && def.name) {
+        if (!materialsMeta.has(def.name)) {
+          const avg = arr => Array.isArray(arr) && arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null
+          const fallback = familyPbr(surfaceNameOf(dominant(ids)) || 'generic')
+          const rough = avg(def.rough)
+          const metal = avg(def.metal)
+          materialsMeta.set(def.name, {
+            metallic: metal === null ? fallback.metallic : metal,
+            roughness: rough === null ? fallback.roughness : rough
+          })
+        }
+        return def.name
+      }
+
+      const names = ids.map(surfaceNameOf).filter(Boolean)
+      if (names.length) {
+        const counts = {}
+        for (const n of names) counts[n] = (counts[n] || 0) + 1
+        const family = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]
+        if (!materialsMeta.has(family)) materialsMeta.set(family, familyPbr(family))
+        return family
+      }
     }
 
-    // Fallback for unnamed meshes: baked physical atlas stats.
     const s = partStats.get(meshName)
     const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
     const meanRough = s && s.n ? s.rough / s.n / 255 : 1
-    if (meanMetal >= 0.6) return 'metal'
-    if (meanRough >= 0.75) return 'cloth'
-    return 'plastic'
+    const family = meanMetal >= 0.6 ? 'metal' : meanRough >= 0.75 ? 'cloth' : 'plastic'
+    if (!materialsMeta.has(family)) materialsMeta.set(family, familyPbr(family))
+    return family
   }
 
-  const families = new Set()
-  for (const t of triangles) {
-    t.material = familyOf(t.meshName)
-    families.add(t.material)
-  }
-  console.log(`[Herosaver] material families: ${[...families].sort().join(', ')}`)
+  for (const t of triangles) t.material = materialOf(t.meshName)
 
-  const materials = [...families].sort().map(name => {
-    const pbr = familyPbr(name)
-    return { name, image: colorImage, metallic: pbr.metallic, roughness: pbr.roughness }
-  })
+  const materials = [...materialsMeta.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([name, pbr]) => ({ name, image: colorImage, metallic: pbr.metallic, roughness: pbr.roughness }))
+  console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)
 
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
 }
