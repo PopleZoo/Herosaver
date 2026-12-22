@@ -789,12 +789,26 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
   // Neutralize the albedo of metal surfaces: HeroForge bakes a dark, tinted
   // color there, and a metal's base color tints its reflections - which made
   // the armor look green instead of silver. Lift those texels to light grey.
+  // Parts that are mostly metal are neutralized completely: the edges of
+  // armor plates often get assigned a neighbouring fabric paint.
+  const partCount = new Map()
+  const partMetal = new Map()
+  for (const t of triangles) {
+    partCount.set(t.meshName, (partCount.get(t.meshName) || 0) + 1)
+    const meta = materialsMeta.get(t.material)
+    if (meta && meta.isMetal) partMetal.set(t.meshName, (partMetal.get(t.meshName) || 0) + 1)
+  }
+  const metalParts = new Set()
+  for (const [meshName, count] of partCount) {
+    if ((partMetal.get(meshName) || 0) / count > 0.5) metalParts.add(meshName)
+  }
+
   const atlasCtx = canvas.getContext('2d')
   const atlasImage = atlasCtx.getImageData(0, 0, canvas.width, canvas.height)
   const atlasData = atlasImage.data
   for (const t of triangles) {
     const meta = materialsMeta.get(t.material)
-    if (!meta || !meta.isMetal || !t.uvs) continue
+    if (!t.uvs || !(metalParts.has(t.meshName) || (meta && meta.isMetal))) continue
     const p = t.uvs.map(uv => [uv[0] * canvas.width, uv[1] * canvas.height])
     const minX = Math.max(0, Math.floor(Math.min(p[0][0], p[1][0], p[2][0])))
     const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(p[0][0], p[1][0], p[2][0])))
