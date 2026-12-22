@@ -168,6 +168,8 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       material.pbrMetallicRoughness.metallicFactor = 1
       material.pbrMetallicRoughness.roughnessFactor = 1
     }
+    if (group.metallic !== undefined) material.pbrMetallicRoughness.metallicFactor = group.metallic
+    if (group.roughness !== undefined) material.pbrMetallicRoughness.roughnessFactor = group.roughness
     if (group.sheen) {
       material.extensions = {
         KHR_materials_sheen: {

@@ -662,6 +662,99 @@ window.saveGlbByColor = (subdivisions, levels = 6) => {
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_colors.glb`)
 }
 
+// Material families: HeroForge's shaders encode metal / cloth / hair / skin
+// response in the physical atlas. Split the model into a few semantic families,
+// each with hand-tuned PBR factors, so each can get its own shader in Blender.
+const FAMILY_PBR = {
+  skin: { metallic: 0, roughness: 0.6 },
+  eyes: { metallic: 0, roughness: 0.25 },
+  teeth: { metallic: 0, roughness: 0.3 },
+  hair: { metallic: 0, roughness: 0.4 },
+  metal: { metallic: 1, roughness: 0.35 },
+  cloth: { metallic: 0, roughness: 0.85 },
+  plastic: { metallic: 0, roughness: 0.45 }
+}
+
+// export character as GLB split into material families (metal, cloth, hair,
+// skin, eyes, teeth, plastic), each a separate material with the shared color
+// atlas and its own metallic/roughness values.
+window.saveGlbByFamily = subdivisions => {
+  const base = getFileBase()
+  const colorTarget = getColorAtlasTarget()
+  if (!colorTarget || !colorTarget.texture) {
+    console.warn('[Herosaver] no color atlas available')
+    return
+  }
+
+  const group = process(character, subdivisions, !!character.data.mirroredPose)
+  const triangles = removeCubeTriangles(collectTriangles(group))
+
+  const canvas = readTargetToCanvas(colorTarget)
+  bakeEyes(canvas)
+  const colorImage = canvas.toDataURL('image/png')
+
+  // Physical data per part, to tell metal from cloth.
+  const bake = getColorBake()
+  const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
+  let physicalPixels = null
+  let pw = 0
+  let ph = 0
+  if (physicalTarget && physicalTarget.texture) {
+    const physical = readTargetToCanvas(physicalTarget)
+    pw = physical.width
+    ph = physical.height
+    physicalPixels = physical.getContext('2d').getImageData(0, 0, pw, ph).data
+  }
+
+  // Aggregate metalness (G) and roughness (R) per part.
+  const partStats = new Map()
+  if (physicalPixels) {
+    for (const t of triangles) {
+      if (!t.uvs) continue
+      const u = (t.uvs[0][0] + t.uvs[1][0] + t.uvs[2][0]) / 3
+      const v = (t.uvs[0][1] + t.uvs[1][1] + t.uvs[2][1]) / 3
+      const x = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
+      const y = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
+      const o = (y * pw + x) * 4
+      let s = partStats.get(t.part)
+      if (!s) { s = { rough: 0, metal: 0, n: 0 }; partStats.set(t.part, s) }
+      s.rough += physicalPixels[o]
+      s.metal += physicalPixels[o + 1]
+      s.n++
+    }
+  }
+
+  const familyOf = part => {
+    if (/^eye/.test(part)) return 'eyes'
+    if (/^teeth/.test(part)) return 'teeth'
+    if (/^(face|humanEar|humanTongue)/.test(part)) return 'skin'
+    if (/^eyebrow/.test(part)) return 'hair'
+
+    const s = partStats.get(part)
+    const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
+    const meanRough = s && s.n ? s.rough / s.n / 255 : 1
+    if (meanMetal >= 0.6) return 'metal'
+    if (meanRough >= 0.75) return 'cloth'
+    return 'plastic'
+  }
+
+  const families = new Set()
+  for (const t of triangles) {
+    t.material = familyOf(t.part)
+    families.add(t.material)
+  }
+  console.log(`[Herosaver] material families: ${[...families].sort().join(', ')}`)
+
+  const materials = [...families].sort().map(name => ({
+    name,
+    image: colorImage,
+    metallic: FAMILY_PBR[name].metallic,
+    roughness: FAMILY_PBR[name].roughness
+  }))
+
+  saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
+}
+
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
 window.saveTextures = () => {
