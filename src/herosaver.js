@@ -641,17 +641,11 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const stops = (def.gradientHSV || [])
       .filter(stop => Array.isArray(stop) && stop.length >= 3)
       .map(([h, s, v]) => hsvToRgb(h, s, v))
-    // Metal/gem/glass keep their paint metallic values but with the family's
-    // roughness as a ceiling - HeroForge's paint roughness averages high and
-    // makes metals look satin. Everything else keeps its matte response.
-    const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
       isMetal: surface === 'metal',
       metallic: metal === null ? fallback.metallic : metal,
-      roughness: canBeShiny
-        ? Math.min(rough === null ? fallback.roughness : rough, fallback.roughness)
-        : (rough === null ? fallback.roughness : rough),
+      roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
       stops
     }
@@ -786,68 +780,6 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
 
   cleanMaterials()
 
-  // Neutralize the albedo of metal surfaces: HeroForge bakes a dark, tinted
-  // color there, and a metal's base color tints its reflections - which made
-  // the armor look green instead of silver. Lift those texels to light grey.
-  // Parts that are mostly metal are neutralized completely: the edges of
-  // armor plates often get assigned a neighbouring fabric paint.
-  const partCount = new Map()
-  const partMetal = new Map()
-  for (const t of triangles) {
-    partCount.set(t.meshName, (partCount.get(t.meshName) || 0) + 1)
-    const meta = materialsMeta.get(t.material)
-    if (meta && meta.isMetal) partMetal.set(t.meshName, (partMetal.get(t.meshName) || 0) + 1)
-  }
-  const metalParts = new Set()
-  for (const [meshName, count] of partCount) {
-    if ((partMetal.get(meshName) || 0) / count > 0.5) metalParts.add(meshName)
-  }
-
-  const atlasCtx = canvas.getContext('2d')
-  const atlasImage = atlasCtx.getImageData(0, 0, canvas.width, canvas.height)
-  const atlasData = atlasImage.data
-  for (const t of triangles) {
-    const meta = materialsMeta.get(t.material)
-    if (!t.uvs || !(metalParts.has(t.meshName) || (meta && meta.isMetal))) continue
-    const p = t.uvs.map(uv => [uv[0] * canvas.width, uv[1] * canvas.height])
-    const minX = Math.max(0, Math.floor(Math.min(p[0][0], p[1][0], p[2][0])))
-    const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(p[0][0], p[1][0], p[2][0])))
-    const minY = Math.max(0, Math.floor(Math.min(p[0][1], p[1][1], p[2][1])))
-    const maxY = Math.min(canvas.height - 1, Math.ceil(Math.max(p[0][1], p[1][1], p[2][1])))
-    const d = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])
-    if (Math.abs(d) < 1e-9) continue
-    for (let y = minY; y <= maxY; y++) {
-      for (let x = minX; x <= maxX; x++) {
-        const w0 = ((p[1][0] - x) * (p[2][1] - y) - (p[2][0] - x) * (p[1][1] - y)) / d
-        const w1 = ((p[2][0] - x) * (p[0][1] - y) - (p[0][0] - x) * (p[2][1] - y)) / d
-        const w2 = 1 - w0 - w1
-        if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue
-        const o = (y * canvas.width + x) * 4
-        const r = atlasData[o]
-        const g = atlasData[o + 1]
-        const b = atlasData[o + 2]
-        // Only neutralize teal/green/blue tints - warm metals (bronze, gold)
-        // should keep their hue.
-        const max = Math.max(r, g, b)
-        const delta = max - Math.min(r, g, b)
-        let hue = 0
-        if (delta > 0) {
-          if (max === r) hue = 60 * (((g - b) / delta) % 6)
-          else if (max === g) hue = 60 * ((b - r) / delta + 2)
-          else hue = 60 * ((r - g) / delta + 4)
-        }
-        if (hue < 0) hue += 360
-        if (!(delta / (max || 1) > 0.15 && hue >= 90 && hue <= 270)) continue
-
-        const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        const grey = Math.min(255, 130 + l * 0.4)
-        atlasData[o] = grey
-        atlasData[o + 1] = grey
-        atlasData[o + 2] = grey
-      }
-    }
-  }
-  atlasCtx.putImageData(atlasImage, 0, 0)
   const colorImage = canvas.toDataURL('image/png')
 
   const materials = [...materialsMeta.entries()]
