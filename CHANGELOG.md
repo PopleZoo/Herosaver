@@ -8,10 +8,10 @@ All notable changes to this project are documented in this file.
 - `herosaver-documenter.user.js`: a standalone debug userscript that walks the
   HeroForge object graph (CK, HF, scene or window) and downloads it as JSON, so
   the app's internals can be searched offline.
-- "Save GLB" export back (glTF binary, single file): base color atlas,
-  metallic/roughness repacked from the physical atlas and sheen via
-  `KHR_materials_sheen`. glTF is the only format Blender imports with PBR
-  materials already wired, which MTL cannot express.
+- "Save GLB (materials)" export: the model split into HeroForge's material
+  families (metal, cloth, skin, hair, leather, gem, ...), each with its own PBR
+  values and the shared color atlas. The plain and color-group GLB exports were
+  removed in its favor.
 - The eye iris/sclera is baked into the atlas for the OBJ export. HeroForge
   generates it procedurally from `irisAndDistanceTexture` + `scleraTexture` and
   per-material color uniforms, so the atlas only held a flat eyeball; the export

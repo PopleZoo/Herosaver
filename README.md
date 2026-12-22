@@ -25,13 +25,11 @@ Alternatively, open the Tampermonkey dashboard, click **Create a new script**, a
 
 ### Usage
 
-Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save OBJ**, **Save Textures** or **Save JSON**.
+Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save GLB (materials)**, **Save Textures** or **Save JSON**.
 
 **Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
 
-**Save GLB (colors)** exports the model split into one material per baked color group (each with its own texture containing only that group's texels). Handy for assigning a different shader to each color family in Blender.
+**Save GLB (materials)** exports the model (cube removed) as a `.glb` (glTF binary) split into HeroForge's material families - metal, cloth, skin, hair, leather, gem, bone, ... - each with its own PBR response (metallic/roughness tuned per family) and the shared color atlas. Import it with File → Import → glTF, then each family can get its own shader in Blender.
 
-**Save GLB** exports the model (cube removed) as a single `.glb` (glTF binary) with the base color atlas, a metallic/roughness map repacked from HeroForge's physical atlas, and the sheen map (`KHR_materials_sheen`) - so metals, plastic, flesh and cloth respond like they do in the app. Import it with File → Import → glTF. Alpha/transparency is not carried.
-
-Both exports bake the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
+The GLB export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
