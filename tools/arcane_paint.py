@@ -1,14 +1,20 @@
 bl_info = {
     'name': 'Arcane Paint (Herosaver)',
     'author': 'PopleZoo',
-    'version': (1, 0, 0),
+    'version': (2, 0, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
-    'description': 'Wraps Herosaver GLB materials in an Arcane-style painterly shader',
+    'description': 'Arcane-style painterly shader and Kuwahara compositor pass for Herosaver GLB imports',
     'category': 'Material'
 }
 
-"""Arcane-style painterly shader for Herosaver GLB imports.
+"""Arcane-style painterly treatment for Herosaver GLB imports.
+
+Based on the workflow from Comfee Mug's "Arcane Male Body" tutorial:
+  - hand-painted texture as the base
+  - noise-distorted UVs so the texture wobbles like brush strokes
+  - color ramps shaping the shading response
+  - a Kuwahara filter in the compositor for the painterly finish
 
 Install (Blender 4.2+ / 5.x):
   Edit > Preferences > Add-ons > dropdown (top right) > Install from Disk...
@@ -16,15 +22,11 @@ Install (Blender 4.2+ / 5.x):
 
 Usage:
   1. Import a Herosaver GLB (File > Import > glTF).
-  2. Open the 3D viewport sidebar (N) > Herosaver tab > Apply Arcane Paint.
-
-It can also still be run directly from the Scripting workspace (Run Script).
-
-Every material that uses an image texture gets wrapped in an "Arcane Paint"
-node group: the texture is kept as base color, with a subtle painterly hue
-variation, a brush-like bump, a fresnel rim light, and the material's imported
-metallic/roughness/sheen values preserved. The group is a normal node you can
-open and tweak.
+  2. 3D viewport sidebar (N) > Herosaver tab:
+     - "Apply Arcane Paint" wraps every material in an editable
+       "Arcane Paint" node group and distorts the texture UVs with noise.
+     - "Setup Painterly Compositor" adds a Kuwahara + mix pass to the
+       compositor (applies to renders, F12 - not the viewport preview).
 """
 
 import bpy
@@ -34,10 +36,10 @@ GROUP_NAME = 'Arcane Paint'
 # Per-family tweaks keyed by words that appear in the material names exported
 # by Herosaver (material names are HeroForge paint names).
 FAMILY_HINTS = [
-    (('metal', 'steel', 'bronze', 'gold', 'silver', 'iron', 'chrome', 'copper'), dict(rim=0.5, sat=1.0, rough=0.25)),
-    (('skin', 'flesh', 'tone'), dict(rim=0.25, sat=1.05, rough=0.55)),
-    (('hair',), dict(rim=0.4, sat=1.1, rough=0.4)),
-    (('leather', 'cloth', 'fabric', 'silk', 'cashmere', 'wool'), dict(rim=0.15, sat=1.05, rough=0.85)),
+    (('metal', 'steel', 'bronze', 'gold', 'silver', 'iron', 'chrome', 'copper'), dict(rim=0.5, sat=1.0, rough=0.25, distort=0.02)),
+    (('skin', 'flesh', 'tone'), dict(rim=0.25, sat=1.05, rough=0.55, distort=0.035)),
+    (('hair',), dict(rim=0.4, sat=1.1, rough=0.4, distort=0.03)),
+    (('leather', 'cloth', 'fabric', 'silk', 'cashmere', 'wool'), dict(rim=0.15, sat=1.05, rough=0.85, distort=0.02)),
 ]
 
 
@@ -46,7 +48,7 @@ def family_settings(name):
     for words, settings in FAMILY_HINTS:
         if any(w in lowered for w in words):
             return settings
-    return dict(rim=0.3, sat=1.05, rough=0.6)
+    return dict(rim=0.3, sat=1.05, rough=0.6, distort=0.025)
 
 
 def build_group():
@@ -136,6 +138,37 @@ def build_group():
     return group
 
 
+def add_uv_distortion(tree, texture, amount, scale):
+    """Wobble the texture lookup with noise (the tutorial's brush-stroke UVs)."""
+    texcoord = tree.nodes.new('ShaderNodeTexCoord')
+    texcoord.location = (texture.location.x - 700, texture.location.y)
+
+    noise = tree.nodes.new('ShaderNodeTexNoise')
+    noise.location = (texture.location.x - 700, texture.location.y - 200)
+    noise.inputs['Scale'].default_value = scale
+    noise.inputs['Detail'].default_value = 4.0
+
+    subtract = tree.nodes.new('ShaderNodeVectorMath')
+    subtract.operation = 'SUBTRACT'
+    subtract.location = (texture.location.x - 500, texture.location.y - 200)
+    subtract.inputs[1].default_value = (0.5, 0.5, 0.5)
+
+    multiply = tree.nodes.new('ShaderNodeVectorMath')
+    multiply.operation = 'MULTIPLY'
+    multiply.location = (texture.location.x - 350, texture.location.y - 200)
+    multiply.inputs[1].default_value = (amount, amount, 0.0)
+
+    add = tree.nodes.new('ShaderNodeVectorMath')
+    add.operation = 'ADD'
+    add.location = (texture.location.x - 200, texture.location.y)
+
+    tree.links.new(noise.outputs['Color'], subtract.inputs[0])
+    tree.links.new(subtract.outputs['Vector'], multiply.inputs[0])
+    tree.links.new(texcoord.outputs['UV'], add.inputs[0])
+    tree.links.new(multiply.outputs['Vector'], add.inputs[1])
+    tree.links.new(add.outputs['Vector'], texture.inputs['Vector'])
+
+
 def apply_to_material(mat, group):
     if not mat.use_nodes:
         return False
@@ -154,6 +187,13 @@ def apply_to_material(mat, group):
             break
 
     settings = family_settings(mat.name)
+
+    # Distort the UVs feeding the base color texture.
+    if base and base.node.type == 'TEX_IMAGE' and not any(
+        n.type == 'VECT_MATH' and n.operation == 'ADD' and n.inputs[0].links and n.inputs[0].links[0].from_node.type == 'TEX_COORD'
+        for n in tree.nodes
+    ):
+        add_uv_distortion(tree, base.node, settings['distort'], 9.0)
 
     group_node = tree.nodes.new('ShaderNodeGroup')
     group_node.node_tree = group
@@ -187,17 +227,60 @@ def apply_all():
     return applied
 
 
+def setup_compositor(mix=0.65, size=6):
+    """Kuwahara + mix pass for the painterly finish (renders only)."""
+    scene = bpy.context.scene
+    scene.use_nodes = True
+    tree = scene.node_tree
+
+    render_layers = next((n for n in tree.nodes if n.type == 'R_LAYERS'), None)
+    if not render_layers:
+        render_layers = tree.nodes.new('CompositorNodeRLayers')
+    composite = next((n for n in tree.nodes if n.type == 'COMPOSITE'), None)
+    if not composite:
+        composite = tree.nodes.new('CompositorNodeComposite')
+    if any(n.type == 'KUWAHARA' for n in tree.nodes):
+        return False
+
+    kuwahara = tree.nodes.new('CompositorNodeKuwahara')
+    kuwahara.location = (-200, 200)
+    kuwahara.size = size
+
+    mix_node = tree.nodes.new('CompositorNodeMixRGB')
+    mix_node.location = (100, 200)
+    mix_node.inputs['Fac'].default_value = mix
+
+    tree.links.new(render_layers.outputs['Image'], kuwahara.inputs['Image'])
+    tree.links.new(render_layers.outputs['Image'], mix_node.inputs[1])
+    tree.links.new(kuwahara.outputs['Image'], mix_node.inputs[2])
+    tree.links.new(mix_node.outputs[0], composite.inputs['Image'])
+    print(f'[Arcane Paint] compositor set up (Kuwahara size {size}, mix {mix})')
+    return True
+
+
 # ─── Add-on registration ──────────────────────────────────────────────────
 
 class ARCANE_OT_apply_paint(bpy.types.Operator):
     bl_idname = 'arcane.apply_paint'
     bl_label = 'Apply Arcane Paint'
-    bl_description = 'Wrap every material in an Arcane-style painterly shader'
+    bl_description = 'Wrap every material in an Arcane-style painterly shader with noise-distorted UVs'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
         count = apply_all()
         self.report({'INFO'}, f'Arcane Paint applied to {count} material(s)')
+        return {'FINISHED'}
+
+
+class ARCANE_OT_setup_compositor(bpy.types.Operator):
+    bl_idname = 'arcane.setup_compositor'
+    bl_label = 'Setup Painterly Compositor'
+    bl_description = 'Add a Kuwahara + mix pass to the compositor (applies to renders, not the viewport)'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        changed = setup_compositor()
+        self.report({'INFO'}, 'Compositor updated' if changed else 'Kuwahara pass already present')
         return {'FINISHED'}
 
 
@@ -209,10 +292,12 @@ class ARCANE_PT_panel(bpy.types.Panel):
     bl_category = 'Herosaver'
 
     def draw(self, context):
-        self.layout.operator('arcane.apply_paint', text='Apply Arcane Paint')
+        layout = self.layout
+        layout.operator('arcane.apply_paint', text='Apply Arcane Paint')
+        layout.operator('arcane.setup_compositor', text='Setup Painterly Compositor')
 
 
-CLASSES = (ARCANE_OT_apply_paint, ARCANE_PT_panel)
+CLASSES = (ARCANE_OT_apply_paint, ARCANE_OT_setup_compositor, ARCANE_PT_panel)
 
 
 def register():
@@ -227,9 +312,9 @@ def unregister():
 
 if __name__ == '__main__':
     # Running from the Scripting workspace: apply immediately.
-    if 'register' in globals() and hasattr(bpy.types, 'Operator'):
-        try:
-            register()
-        except ValueError:
-            pass
+    try:
+        register()
+    except ValueError:
+        pass
     apply_all()
+    setup_compositor()

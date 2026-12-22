@@ -645,12 +645,11 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     // Metal/gem/glass are forced to at least their family metallic value with
     // the family roughness as a ceiling: HeroForge's paint averages come out
     // satin otherwise, which reads as cloth instead of metal.
-    const canBeShiny = /^(metal|gem|glass)$/.test(surface || '')
     return {
       name,
       isMetal: surface === 'metal',
-      metallic: canBeShiny ? Math.max(metal === null ? 0 : metal, fallback.metallic) : (metal === null ? fallback.metallic : metal),
-      roughness: canBeShiny ? Math.min(rough === null ? fallback.roughness : rough, fallback.roughness) : (rough === null ? fallback.roughness : rough),
+      metallic: metal === null ? fallback.metallic : metal,
+      roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
       sheen: sheen === null ? 0 : sheen,
       stops
@@ -778,9 +777,41 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
 
   const colorImage = canvas.toDataURL('image/png')
 
+  // Mean baked metalness per material: the physical atlas is the ground truth
+  // for whether a paint really came out metal, so the metal response is only
+  // pushed where it agrees. Without this, satin paints turn into chrome and
+  // the whole model looks shiny.
+  const materialStats = new Map()
+  if (physicalPixels) {
+    for (const t of triangles) {
+      if (!t.uvs) continue
+      const u = (t.uvs[0][0] + t.uvs[1][0] + t.uvs[2][0]) / 3
+      const v = (t.uvs[0][1] + t.uvs[1][1] + t.uvs[2][1]) / 3
+      const x = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
+      const y = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
+      const o = (y * pw + x) * 4
+      let s = materialStats.get(t.material)
+      if (!s) { s = { metal: 0, n: 0 }; materialStats.set(t.material, s) }
+      s.metal += physicalPixels[o + 1]
+      s.n++
+    }
+  }
+
   const materials = [...materialsMeta.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([name, pbr]) => ({ name, image: colorImage, metallic: pbr.metallic, roughness: pbr.roughness, clearcoat: pbr.clearcoat, sheenFactor: pbr.sheen }))
+    .map(([name, pbr]) => {
+      const s = materialStats.get(name)
+      const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
+      const isMetalResponse = meanMetal >= 0.4
+      return {
+        name,
+        image: colorImage,
+        metallic: isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2),
+        roughness: isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5),
+        clearcoat: pbr.clearcoat,
+        sheenFactor: pbr.sheen
+      }
+    })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)
 
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
