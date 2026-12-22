@@ -154,10 +154,12 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     const idxAcc = accessors.length - 1
 
     const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
+    let baseTextureIndex = null
     if (group.image) {
       // The texture already contains the group's colors; baseColorFactor would
       // be multiplied into it and darken everything, so it stays white.
-      material.pbrMetallicRoughness.baseColorTexture = { index: addTexture(group.image) }
+      baseTextureIndex = addTexture(group.image)
+      material.pbrMetallicRoughness.baseColorTexture = { index: baseTextureIndex }
     } else if (group.color) {
       material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
     }
@@ -191,6 +193,9 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     }
     if (group.emissive && group.emissive.some(x => x > 0.001)) {
       material.emissiveFactor = group.emissive
+      // Modulate by the albedo so only the bright parts glow - a flat factor
+      // would light up the black texels of the same material too.
+      if (baseTextureIndex !== null) material.emissiveTexture = { index: baseTextureIndex }
     }
     materialsJson.push(material)
 
