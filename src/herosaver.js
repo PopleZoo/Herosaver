@@ -786,45 +786,6 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
   saveAs(new Blob([exportGLBFromTriangles(triangles, { materials, name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_families.glb`)
 }
 
-// Debug: dump every part's material options (the paint/material definitions
-// as the app sees them) to JSON, so they can be inspected offline.
-window.saveMaterialProbe = () => {
-  // Fresh cycle tracking per value, so shared objects aren't hidden as
-  // "[circular]" just because an earlier row already visited them.
-  const safeStringify = value => {
-    const seen = new WeakSet()
-    return JSON.stringify(value, (key, v) => {
-      if (typeof v === 'function') return '[function]'
-      if (v && typeof v === 'object') {
-        if (seen.has(v)) return '[circular]'
-        seen.add(v)
-        if (v.isTexture) return '[texture ' + v.type + ']'
-        if (v.isColor) return '#' + v.getHexString()
-        if (v instanceof Map) return Object.fromEntries(v)
-        if (v instanceof Set) return [...v]
-      }
-      return v
-    }, 2)
-  }
-
-  const rows = []
-  character.traverse(mesh => {
-    const m = mesh.material
-    if (!m) return
-    let options = null
-    try { options = m.options } catch (e) { options = null }
-    rows.push({
-      mesh: mesh.name || '',
-      type: m.type,
-      shader: m.shaderInfo && m.shaderInfo.shaderName,
-      defines: m.defines,
-      options: options === null ? null : safeStringify(options)
-    })
-  })
-
-  saveAs(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8' }), `${getFileBase()}_probe.json`)
-}
-
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
 window.saveTextures = () => {
