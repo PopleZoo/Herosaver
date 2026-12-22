@@ -183,6 +183,14 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       }
       extensionsUsed.add('KHR_materials_sheen')
     }
+    if (group.clearcoat) {
+      material.extensions = material.extensions || {}
+      material.extensions.KHR_materials_clearcoat = {
+        clearcoatFactor: group.clearcoat,
+        clearcoatRoughnessFactor: 0.1
+      }
+      extensionsUsed.add('KHR_materials_clearcoat')
+    }
     materialsJson.push(material)
 
     primitives.push({
