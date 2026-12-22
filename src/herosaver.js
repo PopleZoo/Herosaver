@@ -318,9 +318,13 @@ const faceNormal = ([ax, ay, az], [bx, by, bz], [cx, cy, cz]) => {
 
 const collectTriangles = group => {
   const triangles = []
+  let meshIndex = 0
 
-  const pushTriangle = (part, a, b, c, uva, uvb, uvc) => {
-    const triangle = { part, vertices: [a, b, c], normal: faceNormal(a, b, c) }
+  // `part` is the coarse region written as an OBJ object (head, torso, ...),
+  // `meshName` is the original HeroForge mesh name (face, k_0, ...) used for
+  // material-family classification.
+  const pushTriangle = (part, meshName, a, b, c, uva, uvb, uvc) => {
+    const triangle = { part, meshName, vertices: [a, b, c], normal: faceNormal(a, b, c) }
     if (uva && uvb && uvc) triangle.uvs = [uva, uvb, uvc]
     triangles.push(triangle)
   }
@@ -372,6 +376,7 @@ const collectTriangles = group => {
     // Each part becomes its own named object in the OBJ, so overlapping
     // parts can be hidden or removed individually in Blender.
     const part = partNames.get(mesh) || 'part'
+    const meshName = mesh.name || 'mesh_' + meshIndex++
 
     // Map this part's 0..1 UVs into its rectangle of the shared atlas. Values
     // are in the atlas's own UV space; the OBJ writer flips V for Blender's
@@ -397,7 +402,7 @@ const collectTriangles = group => {
         const ib = index ? index.getX(i + 1) : i + 1
         const ic = index ? index.getX(i + 2) : i + 2
         pushTriangle(
-          part,
+          part, meshName,
           readVec3(position, ia), readVec3(position, ib), readVec3(position, ic),
           uv ? readVec2(uv, ia) : null, uv ? readVec2(uv, ib) : null, uv ? readVec2(uv, ic) : null
         )
@@ -413,7 +418,7 @@ const collectTriangles = group => {
         const c = geometry.vertices[face.c]
         const uvs = uvFaces && uvFaces[fi]
         pushTriangle(
-          part,
+          part, meshName,
           [a.x, a.y, a.z], [b.x, b.y, b.z], [c.x, c.y, c.z],
           uvs ? readFaceUV(uvs[0]) : null, uvs ? readFaceUV(uvs[1]) : null, uvs ? readFaceUV(uvs[2]) : null
         )
@@ -716,21 +721,21 @@ window.saveGlbByFamily = subdivisions => {
       const x = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
       const y = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
       const o = (y * pw + x) * 4
-      let s = partStats.get(t.part)
-      if (!s) { s = { rough: 0, metal: 0, n: 0 }; partStats.set(t.part, s) }
+      let s = partStats.get(t.meshName)
+      if (!s) { s = { rough: 0, metal: 0, n: 0 }; partStats.set(t.meshName, s) }
       s.rough += physicalPixels[o]
       s.metal += physicalPixels[o + 1]
       s.n++
     }
   }
 
-  const familyOf = part => {
-    if (/^eye/.test(part)) return 'eyes'
-    if (/^teeth/.test(part)) return 'teeth'
-    if (/^(face|humanEar|humanTongue)/.test(part)) return 'skin'
-    if (/^eyebrow/.test(part)) return 'hair'
+  const familyOf = meshName => {
+    if (/^eye/.test(meshName)) return 'eyes'
+    if (/^teeth/.test(meshName)) return 'teeth'
+    if (/^(face|humanEar|humanTongue)/.test(meshName)) return 'skin'
+    if (/^eyebrow/.test(meshName)) return 'hair'
 
-    const s = partStats.get(part)
+    const s = partStats.get(meshName)
     const meanMetal = s && s.n ? s.metal / s.n / 255 : 0
     const meanRough = s && s.n ? s.rough / s.n / 255 : 1
     if (meanMetal >= 0.6) return 'metal'
@@ -740,7 +745,7 @@ window.saveGlbByFamily = subdivisions => {
 
   const families = new Set()
   for (const t of triangles) {
-    t.material = familyOf(t.part)
+    t.material = familyOf(t.meshName)
     families.add(t.material)
   }
   console.log(`[Herosaver] material families: ${[...families].sort().join(', ')}`)
