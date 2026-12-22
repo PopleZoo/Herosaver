@@ -173,13 +173,16 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     }
     if (group.metallic !== undefined) material.pbrMetallicRoughness.metallicFactor = group.metallic
     if (group.roughness !== undefined) material.pbrMetallicRoughness.roughnessFactor = group.roughness
-    if (group.sheen) {
-      material.extensions = {
-        KHR_materials_sheen: {
-          sheenColorTexture: { index: addTexture(group.sheen) },
-          sheenColorFactor: [1, 1, 1],
-          sheenRoughnessFactor: 0.5
-        }
+    if (group.sheen || group.sheenFactor) {
+      const sheen = material.extensions = material.extensions || {}
+      sheen.KHR_materials_sheen = { sheenRoughnessFactor: 0.5 }
+      if (group.sheen) {
+        sheen.KHR_materials_sheen.sheenColorTexture = { index: addTexture(group.sheen) }
+        sheen.KHR_materials_sheen.sheenColorFactor = [1, 1, 1]
+      }
+      if (group.sheenFactor) {
+        const s = group.sheenFactor
+        sheen.KHR_materials_sheen.sheenColorFactor = [s, s, s]
       }
       extensionsUsed.add('KHR_materials_sheen')
     }
