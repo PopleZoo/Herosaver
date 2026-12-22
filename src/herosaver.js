@@ -746,12 +746,15 @@ window.saveGlbByFamily = subdivisions => {
 
   // HeroForge's own classification: every paint has a surface type
   // (CK.Options.shaders[id].surfaceID -> CK.Options.surfaces[id].name).
+  // Custom user paints may live outside the preset table, so their definition
+  // is looked up in HF.UserPaints too, with a direct surface name as fallback.
   const paintSurfaces = meshName => {
     const options = window.CK.Options
     const shaders = options && options.shaders
     const surfaces = options && options.surfaces
     if (!shaders || !surfaces) return []
 
+    const userPaints = window.HF && window.HF.UserPaints
     const ids = new Set()
     const paints = (character.data.paints && character.data.paints[meshName]) || {}
     for (const k in paints) {
@@ -765,9 +768,10 @@ window.saveGlbByFamily = subdivisions => {
 
     const names = []
     for (const id of ids) {
-      const shader = shaders[id]
-      const surface = shader && surfaces[shader.surfaceID]
-      if (surface && surface.name) names.push(surface.name)
+      const def = shaders[id] || (userPaints && userPaints[id])
+      const surface = def && def.surfaceID !== undefined && surfaces[def.surfaceID]
+      const surfaceName = (surface && surface.name) || (def && typeof def.surface === 'string' && def.surface)
+      if (surfaceName) names.push(surfaceName)
     }
     return names
   }
