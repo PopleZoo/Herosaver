@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (3, 0, 0),
+    'version': (3, 1, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
     'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
@@ -20,6 +20,11 @@ On top of that, this add-on keeps the data the Herosaver exporter puts in the
 GLB: per-paint metallic/roughness/sheen, alpha (glass, gems, flames), emission
 and the baked AO.
 
+The band is computed from the surface normal against a light direction
+(HeroForge bands the sun's NdotL, never the ambient light), so a bright HDRI
+world does not wash the cel bands out. The light direction is seeded from the
+scene's sun lamp when there is one.
+
 Install (Blender 4.2+ / 5.x):
   Edit > Preferences > Add-ons > dropdown (top right) > Install from Disk...
   pick this file, then enable "Herosaver Plugin".
@@ -32,19 +37,20 @@ Usage:
        band, sheen rim, emission and alpha kept).
      - "Setup HeroForge Bloom" adds the bloom/glare pass to the compositor
        (applies to renders, F12 - not the viewport preview).
-
-  The look is an EEVEE shader (Shader to RGB) - the operator switches the
-  render engine to EEVEE if needed.
 """
 
 import bpy
+from mathutils import Vector
 
 GROUP_NAME = 'HeroForge Look'
 
 # HeroForge's look constants (from their shipped settings).
-CEL_AMBIENT = 0.2
+CEL_AMBIENT = 0.3  # celAmbient 0.2 x environment light
 CEL_FADE = 0.05
 CEL_DESAT = 0.03
+
+# Key-light direction (towards the light) when the scene has no sun lamp.
+DEFAULT_LIGHT_DIR = (0.39, 0.49, 0.78)
 
 # Per-surface tweaks, keyed by the surface family. The exporter writes the
 # family into the material's glTF extras (hfSurface), which Blender imports as
@@ -101,6 +107,7 @@ def build_group():
         ('Ambient', 'NodeSocketFloat'),
         ('Fade', 'NodeSocketFloat'),
         ('Specular', 'NodeSocketFloat'),
+        ('Light Direction', 'NodeSocketVector'),
     ]
     for name, kind in inputs:
         group.interface.new_socket(name, in_out='INPUT', socket_type=kind)
@@ -119,15 +126,20 @@ def build_group():
     group_in = node('NodeGroupInput', -1600, 0)
     group_out = node('NodeGroupOutput', 1200, 0)
 
-    # ── Lighting signal ────────────────────────────────────────────────
-    # A white diffuse BSDF rendered to RGB gives the raw lighting term
-    # (NdotL * light color), which is then banded like HeroForge does.
-    diffuse = node('ShaderNodeBsdfDiffuse', -1400, 300)
-    diffuse.inputs['Color'].default_value = (1, 1, 1, 1)
-    to_rgb = node('ShaderNodeShaderToRGB', -1200, 300)
-    links.new(diffuse.outputs[0], to_rgb.inputs[0])
-    bw = node('ShaderNodeRGBToBW', -1050, 300)
-    links.new(to_rgb.outputs['Color'], bw.inputs['Color'])
+    geom = node('ShaderNodeNewGeometry', -1400, 300)
+    normal = geom.outputs['Normal']
+    incoming = geom.outputs['Incoming']
+
+    # ── Lighting band ─────────────────────────────────────────────────
+    # HeroForge: band(smoothstep) on max(0, dot(normal, lightDir)) - the
+    # ambient light never enters the band, so bright environments keep the
+    # two-tone look.
+    ndotl = node('ShaderNodeVectorMath', -1200, 300, operation='DOT_PRODUCT')
+    links.new(normal, ndotl.inputs[0])
+    links.new(group_in.outputs['Light Direction'], ndotl.inputs[1])
+    clamp0 = node('ShaderNodeMath', -1050, 300, operation='MAXIMUM')
+    clamp0.inputs[1].default_value = 0.0
+    links.new(ndotl.outputs['Value'], clamp0.inputs[0])
 
     # band = clamp((lighting - (fade - w)) / (2w)) with w = 0.02
     lower = node('ShaderNodeMath', -1200, 100, operation='SUBTRACT')
@@ -138,7 +150,7 @@ def build_group():
     links.new(group_in.outputs['Fade'], upper.inputs[0])
 
     band = node('ShaderNodeMapRange', -850, 300, clamp=True)
-    links.new(bw.outputs['Val'], band.inputs['Value'])
+    links.new(clamp0.outputs[0], band.inputs['Value'])
     links.new(lower.outputs[0], band.inputs['From Min'])
     links.new(upper.outputs[0], band.inputs['From Max'])
 
@@ -159,24 +171,34 @@ def build_group():
     links.new(desat.outputs['Color'], lit.inputs['Color1'])
     links.new(level.outputs['Color'], lit.inputs['Color2'])
 
-    # ── Specular band ─────────────────────────────────────────────────
-    glossy = node('ShaderNodeBsdfGlossy', -1400, -100)
-    links.new(group_in.outputs['Roughness'], glossy.inputs['Roughness'])
-    gloss_rgb = node('ShaderNodeShaderToRGB', -1200, -100)
-    links.new(glossy.outputs[0], gloss_rgb.inputs[0])
-    gloss_bw = node('ShaderNodeRGBToBW', -1050, -100)
-    links.new(gloss_rgb.outputs['Color'], gloss_bw.inputs['Color'])
+    # ── Specular band ────────────────────────────────────────────────
+    # Blinn-style: reflect the light direction and compare with the view.
+    neg_light = node('ShaderNodeVectorMath', -1200, -100, operation='SCALE')
+    links.new(group_in.outputs['Light Direction'], neg_light.inputs[0])
+    neg_light.inputs['Scale'].default_value = -1.0
 
-    gloss_band = node('ShaderNodeMapRange', -850, -100, clamp=True)
-    gloss_band.inputs['From Min'].default_value = 0.5
-    gloss_band.inputs['From Max'].default_value = 0.75
-    links.new(gloss_bw.outputs['Val'], gloss_band.inputs['Value'])
+    reflected = node('ShaderNodeVectorMath', -1050, -100, operation='REFLECT')
+    links.new(neg_light.outputs['Vector'], reflected.inputs[0])
+    links.new(normal, reflected.inputs[1])
 
-    metal_amount = node('ShaderNodeMath', -650, -100, operation='MULTIPLY')
-    links.new(gloss_band.outputs['Result'], metal_amount.inputs[0])
+    spec_dot = node('ShaderNodeVectorMath', -900, -100, operation='DOT_PRODUCT')
+    links.new(reflected.outputs['Vector'], spec_dot.inputs[0])
+    links.new(incoming, spec_dot.inputs[1])
+
+    spec_pos = node('ShaderNodeMath', -750, -100, operation='MAXIMUM')
+    spec_pos.inputs[1].default_value = 0.0
+    links.new(spec_dot.outputs['Value'], spec_pos.inputs[0])
+
+    spec_band = node('ShaderNodeMapRange', -600, -100, clamp=True)
+    spec_band.inputs['From Min'].default_value = 0.8
+    spec_band.inputs['From Max'].default_value = 0.9
+    links.new(spec_pos.outputs[0], spec_band.inputs['Value'])
+
+    metal_amount = node('ShaderNodeMath', -450, -100, operation='MULTIPLY')
+    links.new(spec_band.outputs['Result'], metal_amount.inputs[0])
     links.new(group_in.outputs['Metallic'], metal_amount.inputs[1])
 
-    spec_amount = node('ShaderNodeMath', -450, -100, operation='MULTIPLY')
+    spec_amount = node('ShaderNodeMath', -300, -100, operation='MULTIPLY')
     links.new(metal_amount.outputs[0], spec_amount.inputs[0])
     links.new(group_in.outputs['Specular'], spec_amount.inputs[1])
 
@@ -185,7 +207,7 @@ def build_group():
     links.new(lit.outputs['Color'], spec_color.inputs['Color1'])
     links.new(spec_amount.outputs[0], spec_color.inputs['Color2'])
 
-    # ── Sheen rim ─────────────────────────────────────────────────────
+    # ── Sheen rim ────────────────────────────────────────────────────
     facing = node('ShaderNodeLayerWeight', -850, -350)
     facing.inputs['Blend'].default_value = 0.3
     rim_ramp = node('ShaderNodeValToRGB', -650, -350)
@@ -204,7 +226,7 @@ def build_group():
     links.new(spec_color.outputs['Color'], rim_add.inputs['Color1'])
     links.new(rim_amount.outputs[0], rim_add.inputs['Color2'])
 
-    # ── Emission and final shader ─────────────────────────────────────
+    # ── Emission and final shader ────────────────────────────────────
     toon = node('ShaderNodeEmission', 250, 100)
     links.new(rim_add.outputs['Color'], toon.inputs['Color'])
 
@@ -235,7 +257,15 @@ def socket_feed(tree, node, name):
     return link, sock.default_value
 
 
-def apply_to_material(mat, group):
+def sun_direction():
+    """Towards the first sun lamp in the scene, else the default key light."""
+    for obj in bpy.context.scene.objects:
+        if obj.type == 'LIGHT' and obj.data.type == 'SUN':
+            return tuple((obj.matrix_world.to_3x3() @ Vector((0, 0, 1))).normalized())
+    return DEFAULT_LIGHT_DIR
+
+
+def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     if not mat.use_nodes:
         return False
     tree = mat.node_tree
@@ -273,6 +303,7 @@ def apply_to_material(mat, group):
     group_node.inputs['Ambient'].default_value = CEL_AMBIENT
     group_node.inputs['Fade'].default_value = CEL_FADE
     group_node.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
+    group_node.inputs['Light Direction'].default_value = light_dir
 
     for link in list(tree.links):
         if link.to_node == output and link.to_socket.name == 'Surface':
@@ -297,21 +328,12 @@ def used_materials():
     return used
 
 
-def use_eevee():
-    """Shader to RGB only works in EEVEE - switch if the file is on Cycles."""
-    scene = bpy.context.scene
-    engines = [i.identifier for i in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items]
-    eevee = next((e for e in engines if 'EEVEE' in e), None)
-    if eevee and scene.render.engine != eevee:
-        scene.render.engine = eevee
-
-
 def apply_all():
-    use_eevee()
     group = build_group()
+    light_dir = sun_direction()
     applied = 0
     for mat in used_materials():
-        if apply_to_material(mat, group):
+        if apply_to_material(mat, group, light_dir):
             applied += 1
     print(f'[Herosaver Plugin] HeroForge Look applied to {applied} material(s)')
     return applied

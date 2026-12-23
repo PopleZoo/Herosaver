@@ -48,5 +48,5 @@ Install: **Edit → Preferences → Add-ons → dropdown (top right) → Install
 Workflow:
 
 1. Export with **Save GLB (materials)** and import the file in Blender (File → Import → glTF).
-2. 3D viewport sidebar (`N`) → **Herosaver** tab → **Apply HeroForge Look**: swaps each used material for an editable "HeroForge Look" node group (the operator switches the file to EEVEE, which the toon shader needs).
+2. 3D viewport sidebar (`N`) → **Herosaver** tab → **Apply HeroForge Look**: swaps each used material for an editable "HeroForge Look" node group. The band is computed from the surface normal against a key-light direction (seeded from the scene's sun lamp), so a bright HDRI world does not wash the cel bands out.
 3. **Setup HeroForge Bloom**: adds the bloom/glare pass to the compositor, so renders (`F12`) get HeroForge's bloom on glowing parts - the viewport preview is unchanged.
