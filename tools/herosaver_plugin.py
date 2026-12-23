@@ -45,7 +45,7 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 5
+GROUP_VERSION = 6
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.45  # celAmbient 0.2 x environment light
@@ -59,7 +59,7 @@ DEFAULT_LIGHT_DIR = (0.39, 0.49, 0.78)
 # family into the material's glTF extras (hfSurface), which Blender imports as
 # a material custom property.
 SURFACE_SPEC = {
-    'metal': 0.6,
+    'metal': 0.9,
     'gem': 1.0,
     'glass': 1.0,
     'eye': 0.4,
@@ -199,8 +199,8 @@ def build_group():
     links.new(spec_dot.outputs['Value'], spec_pos.inputs[0])
 
     spec_band = node('ShaderNodeMapRange', -600, -100, clamp=True)
-    spec_band.inputs['From Min'].default_value = 0.8
-    spec_band.inputs['From Max'].default_value = 0.9
+    spec_band.inputs['From Min'].default_value = 0.84
+    spec_band.inputs['From Max'].default_value = 0.93
     links.new(spec_pos.outputs[0], spec_band.inputs['Value'])
 
     metal_amount = node('ShaderNodeMath', -450, -100, operation='MULTIPLY')
@@ -403,9 +403,11 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     tree.links.new(group_node.outputs['Shader'], output.inputs['Surface'])
 
     # The color atlas carries per-texel opacity in its alpha channel (HeroForge
-    # uses it as part of the physical alpha), so the image alpha is multiplied
-    # into the group's Alpha instead of being dropped.
-    if 'Base Color' in feeds and feeds['Base Color'][0] is not None:
+    # uses it as part of the physical alpha). Only transparent surfaces get it:
+    # on opaque paints the atlas alpha is empty padding and would punch holes
+    # in clothing.
+    transparent = surface_of(mat) in ('glass', 'gem', 'flame')
+    if transparent and 'Base Color' in feeds and feeds['Base Color'][0] is not None:
         source = feeds['Base Color'][0].node
         if source.type == 'TEX_IMAGE' and 'Alpha' in source.outputs:
             alpha_input = group_node.inputs['Alpha']
@@ -422,9 +424,10 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
                 tree.links.remove(link)
             tree.links.new(mul.outputs[0], alpha_input)
 
-    # Alpha needs a blended render method in EEVEE Next.
-    alpha_link, alpha_value = feeds['Alpha']
-    if hasattr(mat, 'surface_render_method') and (alpha_link is not None or (alpha_value or 1) < 0.999):
+    # Alpha needs a blended render method in EEVEE Next - but only truly
+    # transparent surfaces: marking everything blended makes the empty atlas
+    # regions of opaque clothes see-through.
+    if hasattr(mat, 'surface_render_method') and transparent:
         mat.surface_render_method = 'BLENDED'
     return True
 
@@ -523,7 +526,7 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.5, size=0.7, strength=0.66):
+def setup_bloom(threshold=0.3, size=1.0, strength=0.8):
     """Bloom pass matching HeroForge's post (renders only).
 
     HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
@@ -632,3 +635,4 @@ if __name__ == '__main__':
         pass
     apply_all()
     setup_bloom()
+
