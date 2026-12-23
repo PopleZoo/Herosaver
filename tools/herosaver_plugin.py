@@ -430,18 +430,24 @@ def show_material_preview():
     screen = getattr(bpy.context, 'screen', None)
     if screen and screen not in screens:
         screens.append(screen)
+    for scr in getattr(bpy.data, 'screens', []):
+        if scr not in screens:
+            screens.append(scr)
 
+    seen = 0
     changed = 0
     for scr in screens:
         for area in scr.areas:
             if area.type != 'VIEW_3D':
                 continue
             for space in area.spaces:
-                if space.type == 'VIEW_3D' and space.shading.type in ('SOLID', 'WIREFRAME'):
+                if space.type != 'VIEW_3D':
+                    continue
+                seen += 1
+                if space.shading.type in ('SOLID', 'WIREFRAME'):
                     space.shading.type = 'MATERIAL'
                     changed += 1
-    if changed:
-        print(f'[Herosaver Plugin] switched {changed} viewport(s) to Material Preview')
+    print(f'[Herosaver Plugin] viewports seen {seen}, switched to Material Preview {changed}')
 
 
 def apply_all():
@@ -453,6 +459,15 @@ def apply_all():
             applied += 1
     show_material_preview()
     print(f'[Herosaver Plugin] HeroForge Look applied to {applied} material(s)')
+    # Diagnostic: a painted material whose Base Color is not linked would show
+    # as flat white, so say it out loud instead of leaving it to guesswork.
+    unlinked = []
+    for mat in used_materials():
+        for n in mat.node_tree.nodes if mat.use_nodes else []:
+            if n.type == 'GROUP' and n.node_tree == group and not n.inputs['Base Color'].is_linked:
+                unlinked.append(mat.name)
+    if unlinked:
+        print(f'[Herosaver Plugin] {len(unlinked)} material(s) without a base color link: {", ".join(unlinked[:8])}')
     return applied
 
 
