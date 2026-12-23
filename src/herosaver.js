@@ -518,12 +518,18 @@ const refreshAtlases = async () => {
   const bake = getColorBake()
   const display = bake && (bake.display || (bake.atlasBaker && bake.atlasBaker.display))
   try {
-    if (display && display.requestRefresh) display.requestRefresh()
+    if (display) {
+      if (display.requestRefresh) display.requestRefresh()
+      if (display.requestRefreshEmissive) display.requestRefreshEmissive()
+    }
   } catch (err) {
     console.warn('[Herosaver] atlas refresh failed:', err)
   }
+  // The bake runs over several frames - the emissive target needed ~1.5s in
+  // testing before it held real data instead of a stale white clear.
   await new Promise(resolve => requestAnimationFrame(resolve))
-  await new Promise(resolve => setTimeout(resolve, 400))
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  await new Promise(resolve => requestAnimationFrame(resolve))
 }
 
 // export character as GLB split into one material per HeroForge paint (named
