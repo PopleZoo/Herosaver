@@ -554,8 +554,14 @@ const refreshAtlases = async () => {
   }
   console.log('[Herosaver] waiting for the emissive bake')
   await new Promise(resolve => requestAnimationFrame(resolve))
-  // Wait until the emissive target holds real data (or give up after 6s).
-  const deadline = Date.now() + 6000
+  // Wait for HeroForge's own bake state: the display clears each target's
+  // needsRefresh entry when its bake pass is done. The pixel probe afterwards
+  // is a fallback in case the flag lies; the deadline only prevents a hang.
+  const deadline = Date.now() + 8000
+  const pending = () => bake && bake.needsRefresh && bake.needsRefresh.emissive
+  while (pending() && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
   while (emissiveTarget && emissiveTarget.texture && !targetHasData(emissiveTarget) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 250))
   }
