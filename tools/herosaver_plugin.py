@@ -96,13 +96,12 @@ def build_group():
         input_names = [s.name for s in group.interface.items_tree if getattr(s, 'in_out', None) == 'INPUT']
         if 'Light Direction' in input_names:
             return group
-        # Older version of the group: rebuild it in place so materials that
-        # already use it pick up the fix without a re-import.
-        group.nodes.clear()
-        for item in list(group.interface.items_tree):
-            group.interface.remove(item)
-    else:
-        group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
+        # Older version of the group. It is still referenced by group nodes
+        # in user materials, and mutating its sockets would break their
+        # links - park it under a legacy name and build a fresh group; the
+        # nodes get migrated in apply_to_material.
+        group.name = GROUP_NAME + ' (legacy)'
+    group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
     inputs = [
         ('Base Color', 'NodeSocketColor'),
         ('Metallic', 'NodeSocketFloat'),
@@ -272,6 +271,41 @@ def sun_direction():
     return DEFAULT_LIGHT_DIR
 
 
+def migrate_legacy_groups(tree, group):
+    """Replace nodes using an older 'HeroForge Look' with the current group.
+
+    Copies input links (and plain values) by socket name and moves the shader
+    output links over, so a material painted with an old version keeps
+    working instead of going black.
+    """
+    legacy = [
+        n for n in tree.nodes
+        if n.type == 'GROUP' and n.node_tree and n.node_tree != group
+        and n.node_tree.name.startswith(GROUP_NAME)
+    ]
+    for old in legacy:
+        new = tree.nodes.new('ShaderNodeGroup')
+        new.node_tree = group
+        new.location = old.location
+        new.label = GROUP_NAME
+        for sock in old.inputs:
+            if sock.name not in new.inputs:
+                continue
+            target = new.inputs[sock.name]
+            if sock.is_linked:
+                for link in sock.links:
+                    tree.links.new(link.from_socket, target)
+            elif hasattr(sock, 'default_value'):
+                try:
+                    target.default_value = sock.default_value
+                except (TypeError, ValueError):
+                    pass
+        for link in list(old.outputs[0].links):
+            tree.links.new(new.outputs[0], link.to_socket)
+        tree.nodes.remove(old)
+    return bool(legacy)
+
+
 def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     if not mat.use_nodes:
         return False
@@ -280,6 +314,8 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     output = next((n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL'), None)
     if not principled or not output:
         return False
+
+    migrate_legacy_groups(tree, group)
 
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
     if existing:
