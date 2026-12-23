@@ -191,6 +191,15 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       }
       extensionsUsed.add('KHR_materials_clearcoat')
     }
+    if (group.occlusion) material.occlusionTexture = { index: addTexture(group.occlusion) }
+    if (group.alpha !== undefined && group.alpha < 0.999) {
+      // Only the alpha component is ours: the RGB factor may already carry a
+      // tint (or stay white over a base color texture).
+      const pbr = material.pbrMetallicRoughness
+      const factor = pbr.baseColorFactor || [1, 1, 1, 1]
+      pbr.baseColorFactor = [factor[0], factor[1], factor[2], group.alpha]
+      material.alphaMode = 'BLEND'
+    }
     if (group.emissiveMap) {
       material.emissiveTexture = { index: addTexture(group.emissiveMap) }
       material.emissiveFactor = group.emissive || [1, 1, 1]

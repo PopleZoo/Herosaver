@@ -639,6 +639,13 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const rough = avg(def.rough)
     const metal = avg(def.metal)
     const sheen = avg(def.sheen)
+    // Alpha: the runtime shader carries an [low, mid, high] array, while the
+    // raw catalog (options.json) uses alpha_low/mid/high. 1 = opaque; gems,
+    // glass and flames are the paints that come out translucent.
+    const alphaValues = Array.isArray(def.alpha)
+      ? def.alpha
+      : [def.alpha_low, def.alpha_mid, def.alpha_high].filter(v => typeof v === 'number')
+    const alpha = alphaValues.length ? alphaValues.reduce((s, v) => s + v, 0) / alphaValues.length : null
 
     // Emissive glow: `emissive` stops are 0..255, `emissiveHSV` stops are 0..1.
     // Weak default glow (most paints carry ~0.15 red) is ignored - it only
@@ -682,6 +689,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
       sheen: sheen === null ? 0 : sheen,
+      alpha: alpha === null ? 1 : alpha,
       emissive,
       stops
     }
@@ -844,6 +852,49 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     }
   }
 
+  // Ambient-occlusion atlas: HeroForge's AO pass renders in the same atlas UV
+  // space as the color atlas, so it ships as glTF's occlusionTexture. The
+  // target packs R = ambient AO, G = sun occlusion, B/A = point-light shadow
+  // data; glTF only reads R, so of R/G the channel with more contrast is moved
+  // into R (if the packing ever changes, the useful one still wins).
+  let occlusionImage = null
+  {
+    const bake = getColorBake()
+    const display = bake && (bake.display || (bake.atlasBaker && bake.atlasBaker.display))
+    const target = display && display.occlusion && display.occlusion.finalTarget
+    if (target && target.texture && target.width) {
+      try {
+        const canvas = readTargetToCanvas(target)
+        const ctx = canvas.getContext('2d')
+        const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+        const data = image.data
+        const range = [0, 1].map(ch => {
+          let min = 255
+          let max = 0
+          for (let i = ch; i < data.length; i += 4 * 97) {
+            const v = data[i]
+            if (v < min) min = v
+            if (v > max) max = v
+          }
+          return max - min
+        })
+        const channel = range[1] > range[0] ? 1 : 0
+        if (range[channel] > 16) {
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = data[i + channel]
+            data[i + 1] = 255
+            data[i + 2] = 255
+            data[i + 3] = 255
+          }
+          ctx.putImageData(image, 0, 0)
+          occlusionImage = canvas.toDataURL('image/png')
+        }
+      } catch (e) {
+        console.warn('[Herosaver] occlusion atlas not readable:', e)
+      }
+    }
+  }
+
   // Mean baked metalness per material: the physical atlas is the ground truth
   // for whether a paint really came out metal, so the metal response is only
   // pushed where it agrees. Without this, satin paints turn into chrome and
@@ -877,6 +928,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         roughness: isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5),
         clearcoat: pbr.clearcoat,
         sheenFactor: pbr.sheen,
+        alpha: pbr.alpha,
+        occlusion: occlusionImage || undefined,
         // A real glow mask wins over the flat paint factor.
         emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
         emissiveMap: emissiveImage,
@@ -913,4 +966,12 @@ window.saveTextures = () => {
     'emissiveAtlas',
     bake.targetsRGBA.emissive
   )
+
+  // AO pass target (R = ambient AO, G = sun occlusion) - inspect it when the
+  // exported occlusion texture looks wrong.
+  const display = bake.display || (bake.atlasBaker && bake.atlasBaker.display)
+  const occlusionTarget = display && display.occlusion && display.occlusion.finalTarget
+  if (occlusionTarget && occlusionTarget.texture && occlusionTarget.width) {
+    saveTarget('occlusionAtlas', occlusionTarget)
+  }
 }

@@ -61,6 +61,9 @@ def build_group():
     group.interface.new_socket('Metallic', in_out='INPUT', socket_type='NodeSocketFloat')
     group.interface.new_socket('Roughness', in_out='INPUT', socket_type='NodeSocketFloat')
     group.interface.new_socket('Sheen', in_out='INPUT', socket_type='NodeSocketFloat')
+    group.interface.new_socket('Alpha', in_out='INPUT', socket_type='NodeSocketFloat')
+    group.interface.new_socket('Emission Color', in_out='INPUT', socket_type='NodeSocketColor')
+    group.interface.new_socket('Emission Strength', in_out='INPUT', socket_type='NodeSocketFloat')
     group.interface.new_socket('Rim Strength', in_out='INPUT', socket_type='NodeSocketFloat')
     group.interface.new_socket('Saturation', in_out='INPUT', socket_type='NodeSocketFloat')
     group.interface.new_socket('Shader', in_out='OUTPUT', socket_type='NodeSocketShader')
@@ -109,6 +112,14 @@ def build_group():
     links.new(bump.outputs['Normal'], principled.inputs['Normal'])
     if 'Sheen Weight' in principled.inputs:
         links.new(group_in.outputs['Sheen'], principled.inputs['Sheen Weight'])
+    # Keep the GLB's transparency and glow - dropping them turned glass, gems
+    # and glowing paints into plain opaque materials.
+    if 'Alpha' in principled.inputs:
+        links.new(group_in.outputs['Alpha'], principled.inputs['Alpha'])
+    if 'Emission Color' in principled.inputs:
+        links.new(group_in.outputs['Emission Color'], principled.inputs['Emission Color'])
+    if 'Emission Strength' in principled.inputs:
+        links.new(group_in.outputs['Emission Strength'], principled.inputs['Emission Strength'])
 
     # Fresnel rim light.
     layer = node('ShaderNodeLayerWeight', -700, -400)
@@ -169,6 +180,15 @@ def add_uv_distortion(tree, texture, amount, scale):
     tree.links.new(add.outputs['Vector'], texture.inputs['Vector'])
 
 
+def socket_feed(tree, node, name):
+    """The socket's incoming link (from_socket) and its default value, if any."""
+    if name not in node.inputs:
+        return None, None
+    sock = node.inputs[name]
+    link = next((l.from_socket for l in tree.links if l.to_node == node and l.to_socket == sock), None)
+    return link, sock.default_value
+
+
 def apply_to_material(mat, group):
     if not mat.use_nodes:
         return False
@@ -185,6 +205,10 @@ def apply_to_material(mat, group):
         if link.to_node == principled and link.to_socket.name == 'Base Color':
             base = link.from_socket
             break
+
+    alpha_link, alpha_value = socket_feed(tree, principled, 'Alpha')
+    emit_link, emit_value = socket_feed(tree, principled, 'Emission Color')
+    strength_link, strength_value = socket_feed(tree, principled, 'Emission Strength')
 
     settings = family_settings(mat.name)
 
@@ -210,6 +234,16 @@ def apply_to_material(mat, group):
     group_node.inputs['Rim Strength'].default_value = settings['rim']
     group_node.inputs['Saturation'].default_value = settings['sat']
 
+    def feed(group_input, link, value):
+        if link is not None:
+            tree.links.new(link, group_node.inputs[group_input])
+        elif value is not None:
+            group_node.inputs[group_input].default_value = value
+
+    feed('Alpha', alpha_link, alpha_value)
+    feed('Emission Color', emit_link, emit_value)
+    feed('Emission Strength', strength_link, strength_value)
+
     for link in list(tree.links):
         if link.to_node == output and link.to_socket.name == 'Surface':
             tree.links.remove(link)
@@ -217,10 +251,21 @@ def apply_to_material(mat, group):
     return True
 
 
+def used_materials():
+    used = set()
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH':
+            continue
+        for slot in obj.material_slots:
+            if slot.material:
+                used.add(slot.material)
+    return used
+
+
 def apply_all():
     group = build_group()
     applied = 0
-    for mat in bpy.data.materials:
+    for mat in used_materials():
         if apply_to_material(mat, group):
             applied += 1
     print(f'[Arcane Paint] applied to {applied} material(s)')
