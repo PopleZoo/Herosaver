@@ -91,11 +91,18 @@ def surface_of(mat):
 
 
 def build_group():
-    existing = bpy.data.node_groups.get(GROUP_NAME)
-    if existing:
-        return existing
-
-    group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
+    group = bpy.data.node_groups.get(GROUP_NAME)
+    if group:
+        input_names = [s.name for s in group.interface.items_tree if getattr(s, 'in_out', None) == 'INPUT']
+        if 'Light Direction' in input_names:
+            return group
+        # Older version of the group: rebuild it in place so materials that
+        # already use it pick up the fix without a re-import.
+        group.nodes.clear()
+        for item in list(group.interface.items_tree):
+            group.interface.remove(item)
+    else:
+        group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
     inputs = [
         ('Base Color', 'NodeSocketColor'),
         ('Metallic', 'NodeSocketFloat'),
