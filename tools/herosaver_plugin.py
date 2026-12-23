@@ -236,8 +236,14 @@ def build_group():
     toon = node('ShaderNodeEmission', 250, 100)
     links.new(rim_add.outputs['Color'], toon.inputs['Color'])
 
+    # AgX desaturates bright emission heavily, so the glow color is pushed a
+    # little before it hits the tonemap - HeroForge's glow stays saturated.
+    glow_sat = node('ShaderNodeHueSaturation', 0, -250)
+    glow_sat.inputs['Saturation'].default_value = 1.3
+    links.new(group_in.outputs['Emission Color'], glow_sat.inputs['Color'])
+
     glow = node('ShaderNodeEmission', 250, -200)
-    links.new(group_in.outputs['Emission Color'], glow.inputs['Color'])
+    links.new(glow_sat.outputs['Color'], glow.inputs['Color'])
     links.new(group_in.outputs['Emission Strength'], glow.inputs['Strength'])
 
     add = node('ShaderNodeAddShader', 500, 0)
@@ -443,8 +449,12 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.8, size=7):
-    """Bloom pass matching HeroForge's post (renders only)."""
+def setup_bloom(threshold=0.5, size=0.7, strength=0.66):
+    """Bloom pass matching HeroForge's post (renders only).
+
+    HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
+    around emissive parts instead of blowing them out to white.
+    """
     tree = compositor_tree(bpy.context.scene)
 
     render_layers = next((n for n in tree.nodes if n.type == 'R_LAYERS'), None)
@@ -466,14 +476,16 @@ def setup_bloom(threshold=0.8, size=7):
         glare.glare_type = 'FOG_GLOW'
         glare.quality = 'HIGH'
         glare.threshold = threshold
-        glare.size = size
+        glare.size = 7
     except (AttributeError, TypeError):
         pass
     try:
         glare.inputs['Type'].default_value = 'Fog Glow'
         glare.inputs['Quality'].default_value = 'High'
         glare.inputs['Threshold'].default_value = threshold
+        glare.inputs['Strength'].default_value = strength
         glare.inputs['Size'].default_value = size
+        glare.inputs['Saturation'].default_value = 1.2
     except (KeyError, TypeError, AttributeError, ValueError):
         pass
 

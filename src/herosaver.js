@@ -938,8 +938,9 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
           hfAlpha: pbr.alpha !== undefined && pbr.alpha < 0.999 ? +pbr.alpha.toFixed(3) : undefined,
           hfEmissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
         },
-        // A real glow mask wins over the flat paint factor.
-        emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
+        // The glow mask is white where a part glows, so it must be tinted by
+        // the paint's emissive color - HeroForge multiplies mask by range too.
+        emissive: emissiveImage ? (pbr.emissive || [1, 1, 1]) : pbr.emissive,
         emissiveMap: emissiveImage,
         emissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
       }
