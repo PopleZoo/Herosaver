@@ -280,7 +280,15 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     output = next((n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL'), None)
     if not principled or not output:
         return False
-    if any(n.type == 'GROUP' and n.node_tree == group for n in tree.nodes):
+
+    existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
+    if existing:
+        # Already painted: refresh the look settings (the group may have been
+        # rebuilt with new inputs since it was applied).
+        existing.inputs['Ambient'].default_value = CEL_AMBIENT
+        existing.inputs['Fade'].default_value = CEL_FADE
+        existing.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
+        existing.inputs['Light Direction'].default_value = light_dir
         return False
 
     feeds = {}
@@ -335,6 +343,23 @@ def used_materials():
     return used
 
 
+def show_material_preview():
+    """Switch Solid-shaded 3D viewports to Material Preview.
+
+    Shader nodes are not evaluated in Solid mode, so the look would otherwise
+    be invisible right after applying it.
+    """
+    screen = getattr(bpy.context, 'screen', None)
+    if not screen:
+        return
+    for area in screen.areas:
+        if area.type != 'VIEW_3D':
+            continue
+        for space in area.spaces:
+            if space.type == 'VIEW_3D' and space.shading.type == 'SOLID':
+                space.shading.type = 'MATERIAL'
+
+
 def apply_all():
     group = build_group()
     light_dir = sun_direction()
@@ -342,6 +367,7 @@ def apply_all():
     for mat in used_materials():
         if apply_to_material(mat, group, light_dir):
             applied += 1
+    show_material_preview()
     print(f'[Herosaver Plugin] HeroForge Look applied to {applied} material(s)')
     return applied
 
