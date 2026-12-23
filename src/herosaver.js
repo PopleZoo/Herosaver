@@ -654,38 +654,46 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       : [def.alpha_low, def.alpha_mid, def.alpha_high].filter(v => typeof v === 'number')
     const alpha = alphaValues.length ? alphaValues.reduce((s, v) => s + v, 0) / alphaValues.length : null
 
-    // Emissive glow: `emissive` stops are 0..255, `emissiveHSV` stops are 0..1.
-    // Weak default glow (most paints carry ~0.15 red) is ignored - it only
-    // tints the albedo - while real glows (bright greens, whites) are kept.
-    // White stops are "no glow" markers, so they are skipped - averaging them
-    // in would desaturate a green glow toward pale cyan.
+    const stops = (def.gradientHSV || [])
+      .filter(stop => Array.isArray(stop) && stop.length >= 3)
+      .map(([h, s, v]) => hsvToRgb(h, s, v))
+
+    // Emissive glow. HeroForge only uses the stored emissive stops for
+    // "complex" emissive paints; simple paints glow with their own paint color
+    // scaled by simpleEmissive (that is why glowing paints read green in the
+    // app even when their stored emissive stops are pale). `emissive` stops are
+    // 0..255, `emissiveHSV` stops are 0..1; white stops are "no glow" markers.
     const isWhite = s => s[0] > 242 && s[1] > 242 && s[2] > 242
     const emissive = (() => {
-      let stops = null
+      const simple = typeof def.simpleEmissive === 'number' ? def.simpleEmissive : null
+      if (!def.complexEmissive && simple !== null) {
+        if (simple <= 0.02 || !stops.length) return null
+        const mid = stops[Math.min(1, stops.length - 1)]
+        const rgb = mid.map(c => c * simple)
+        return Math.max(...rgb) > 0.25 ? rgb : null
+      }
+      let raw = null
       if (Array.isArray(def.emissive)) {
-        stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3 && !isWhite(s))
-        if (stops.length) {
-          const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
-          const rgb = sum.map(x => x / stops.length / 255)
+        raw = def.emissive.filter(s => Array.isArray(s) && s.length >= 3 && !isWhite(s))
+        if (raw.length) {
+          const sum = raw.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+          const rgb = sum.map(x => x / raw.length / 255)
           return Math.max(...rgb) > 0.25 ? rgb : null
         }
       }
       if (Array.isArray(def.emissiveHSV)) {
-        stops = def.emissiveHSV
+        raw = def.emissiveHSV
           .filter(s => Array.isArray(s) && s.length >= 3)
           .map(([h, s, v]) => hsvToRgb(h, s, v))
           .filter(s => !isWhite(s))
-        if (stops.length) {
-          const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
-          const rgb = sum.map(x => x / stops.length)
+        if (raw.length) {
+          const sum = raw.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+          const rgb = sum.map(x => x / raw.length)
           return Math.max(...rgb) > 0.25 ? rgb : null
         }
       }
       return null
     })()
-    const stops = (def.gradientHSV || [])
-      .filter(stop => Array.isArray(stop) && stop.length >= 3)
-      .map(([h, s, v]) => hsvToRgb(h, s, v))
     // Metal/gem/glass are forced to at least their family metallic value with
     // the family roughness as a ceiling: HeroForge's paint averages come out
     // satin otherwise, which reads as cloth instead of metal.

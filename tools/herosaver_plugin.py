@@ -45,7 +45,7 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 4
+GROUP_VERSION = 5
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.45  # celAmbient 0.2 x environment light
@@ -153,8 +153,8 @@ def build_group():
     # band = clamp((lighting - (fade - w)) / (2w)) with w = 0.02
     lower = node('ShaderNodeMath', -1200, 100, operation='SUBTRACT')
     upper = node('ShaderNodeMath', -1200, -50, operation='ADD')
-    lower.inputs[1].default_value = 0.02
-    upper.inputs[1].default_value = 0.02
+    lower.inputs[1].default_value = 0.12
+    upper.inputs[1].default_value = 0.12
     links.new(group_in.outputs['Fade'], lower.inputs[0])
     links.new(group_in.outputs['Fade'], upper.inputs[0])
 
@@ -248,7 +248,7 @@ def build_group():
     # AgX desaturates bright emission heavily, so the glow color is pushed a
     # little before it hits the tonemap - HeroForge's glow stays saturated.
     glow_sat = node('ShaderNodeHueSaturation', 0, -250)
-    glow_sat.inputs['Saturation'].default_value = 1.3
+    glow_sat.inputs['Saturation'].default_value = 1.8
     links.new(group_in.outputs['Emission Color'], glow_sat.inputs['Color'])
 
     glow = node('ShaderNodeEmission', 250, -200)
@@ -401,6 +401,26 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
         if link.to_node == output and link.to_socket.name == 'Surface':
             tree.links.remove(link)
     tree.links.new(group_node.outputs['Shader'], output.inputs['Surface'])
+
+    # The color atlas carries per-texel opacity in its alpha channel (HeroForge
+    # uses it as part of the physical alpha), so the image alpha is multiplied
+    # into the group's Alpha instead of being dropped.
+    if 'Base Color' in feeds and feeds['Base Color'][0] is not None:
+        source = feeds['Base Color'][0].node
+        if source.type == 'TEX_IMAGE' and 'Alpha' in source.outputs:
+            alpha_input = group_node.inputs['Alpha']
+            mul = tree.nodes.new('ShaderNodeMath')
+            mul.name = 'HF Alpha Tex Mul'
+            mul.operation = 'MULTIPLY'
+            mul.location = (group_node.location.x - 220, group_node.location.y - 420)
+            if alpha_input.is_linked:
+                tree.links.new(alpha_input.links[0].from_socket, mul.inputs[0])
+            else:
+                mul.inputs[0].default_value = alpha_input.default_value
+            tree.links.new(source.outputs['Alpha'], mul.inputs[1])
+            for link in list(alpha_input.links):
+                tree.links.remove(link)
+            tree.links.new(mul.outputs[0], alpha_input)
 
     # Alpha needs a blended render method in EEVEE Next.
     alpha_link, alpha_value = feeds['Alpha']
