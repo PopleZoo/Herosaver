@@ -874,7 +874,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         // A real glow mask wins over the flat paint factor.
         emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
         emissiveMap: emissiveImage,
-        emissiveStrength: !emissiveImage && pbr.emissive ? 2 : undefined
+        emissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
       }
     })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)
