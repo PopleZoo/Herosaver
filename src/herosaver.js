@@ -568,6 +568,75 @@ const refreshAtlases = async () => {
   await new Promise(resolve => requestAnimationFrame(resolve))
 }
 
+// HeroForge decals (tattoos, the glowing corruption overlay, ...) are not in
+// the baked atlases: each part's decal layers are rendered into their own
+// <part>_<type> target in the part's local UV square. Composite those targets
+// into an atlas canvas using the part rectangles - this is what brings the
+// decals over to Blender. Returns the number of parts composited.
+const compositePartDecals = (type, canvas, layout, additive = false) => {
+  const bake = getColorBake()
+  const targets = bake && bake.liveTextures && bake.liveTextures.partDecalTargets
+  const renderer = window.CK.renderManager && window.CK.renderManager.renderer
+  if (!targets || !renderer) return 0
+
+  const ctx = canvas.getContext('2d')
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const out = image.data
+  const W = canvas.width
+  const H = canvas.height
+  const suffix = '_' + type
+  let parts = 0
+
+  for (const key in targets) {
+    if (!key.endsWith(suffix)) continue
+    const part = key.slice(0, -suffix.length)
+    const rect = layout.rects[part]
+    const target = targets[key]
+    if (!rect || !target || !target.texture || !target.width) continue
+
+    const [ox, oy, sx, sy] = rect
+    const dw = target.width
+    const dh = target.height
+    const pixels = new Uint8Array(dw * dh * 4)
+    try {
+      renderer.readRenderTargetPixels(target, 0, 0, dw, dh, pixels)
+    } catch (err) {
+      console.warn('[Herosaver] decal target not readable:', key, err)
+      continue
+    }
+
+    const x0 = Math.max(0, Math.floor(ox * W))
+    const x1 = Math.min(W, Math.ceil((ox + sx) * W))
+    const y0 = Math.max(0, Math.floor(oy * H))
+    const y1 = Math.min(H, Math.ceil((oy + sy) * H))
+    const rw = Math.max(1, x1 - x0 - 1)
+    const rh = Math.max(1, y1 - y0 - 1)
+
+    for (let y = y0; y < y1; y++) {
+      const dv = Math.min(dh - 1, Math.floor(((y - y0) / rh) * dh))
+      for (let x = x0; x < x1; x++) {
+        const du = Math.min(dw - 1, Math.floor(((x - x0) / rw) * dw))
+        const s = (dv * dw + du) * 4
+        const a = pixels[s + 3] / 255
+        if (a <= 0.002) continue
+        const t = (y * W + x) * 4
+        if (additive) {
+          out[t] = Math.min(255, out[t] + pixels[s] * a)
+          out[t + 1] = Math.min(255, out[t + 1] + pixels[s + 1] * a)
+          out[t + 2] = Math.min(255, out[t + 2] + pixels[s + 2] * a)
+        } else {
+          out[t] = out[t] * (1 - a) + pixels[s] * a
+          out[t + 1] = out[t + 1] * (1 - a) + pixels[s + 1] * a
+          out[t + 2] = out[t + 2] * (1 - a) + pixels[s + 2] * a
+        }
+      }
+    }
+    parts++
+  }
+  if (parts) ctx.putImageData(image, 0, 0)
+  return parts
+}
+
 // export character as GLB split into one material per HeroForge paint (named
 // after the paint, e.g. "Autumn Spirit"), each with the shared color atlas and
 // the paint's own metallic/roughness values. Parts without paint entries fall
@@ -888,6 +957,11 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
 
   cleanMaterials()
 
+  // Decal overlay on the color atlas (tattoos, patterns, ...).
+  const atlasLayout = getAtlasLayout()
+  const decalParts = compositePartDecals('color', canvas, atlasLayout)
+  if (decalParts) console.log(`[Herosaver] composited color decals for ${decalParts} part(s)`)
+
   const colorImage = canvas.toDataURL('image/png')
 
   // Emissive glow mask (same atlas layout). It is often empty (cleared white),
@@ -924,6 +998,20 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
         }
         emissiveImage = emissive.toDataURL('image/png')
       }
+    }
+
+    // Decal glow (the corruption overlay): the per-part emissive decal
+    // targets carry it, not the atlas.
+    const decalEmissive = document.createElement('canvas')
+    decalEmissive.width = canvas.width
+    decalEmissive.height = canvas.height
+    const decalCtx = decalEmissive.getContext('2d')
+    decalCtx.fillStyle = 'black'
+    decalCtx.fillRect(0, 0, decalEmissive.width, decalEmissive.height)
+    const glowParts = compositePartDecals('emissive', decalEmissive, atlasLayout, true)
+    if (glowParts) {
+      console.log(`[Herosaver] composited emissive decals for ${glowParts} part(s)`)
+      emissiveImage = decalEmissive.toDataURL('image/png')
     }
   }
 
