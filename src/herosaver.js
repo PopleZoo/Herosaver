@@ -643,10 +643,13 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     // Emissive glow: `emissive` stops are 0..255, `emissiveHSV` stops are 0..1.
     // Weak default glow (most paints carry ~0.15 red) is ignored - it only
     // tints the albedo - while real glows (bright greens, whites) are kept.
+    // White stops are "no glow" markers, so they are skipped - averaging them
+    // in would desaturate a green glow toward pale cyan.
+    const isWhite = s => s[0] > 242 && s[1] > 242 && s[2] > 242
     const emissive = (() => {
       let stops = null
       if (Array.isArray(def.emissive)) {
-        stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3)
+        stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3 && !isWhite(s))
         if (stops.length) {
           const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
           const rgb = sum.map(x => x / stops.length / 255)
@@ -654,7 +657,10 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         }
       }
       if (Array.isArray(def.emissiveHSV)) {
-        stops = def.emissiveHSV.filter(s => Array.isArray(s) && s.length >= 3).map(([h, s, v]) => hsvToRgb(h, s, v))
+        stops = def.emissiveHSV
+          .filter(s => Array.isArray(s) && s.length >= 3)
+          .map(([h, s, v]) => hsvToRgb(h, s, v))
+          .filter(s => !isWhite(s))
         if (stops.length) {
           const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
           const rgb = sum.map(x => x / stops.length)
