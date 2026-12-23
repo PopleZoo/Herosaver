@@ -466,6 +466,13 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
 
+// Surfaces that are actually see-through in HeroForge: every paint with a real
+// alpha below 1 belongs to one of these (gems, potions/stained glass, flames).
+// Other paints carry alpha values for the preview renderer but are drawn
+// opaque - keeping their alpha would make glowing parts invisible, because
+// glTF/Blender multiply the emissive by the fragment alpha.
+const TRANSPARENT_SURFACES = new Set(['gem', 'glass', 'flame'])
+
 // Nudge each part outward along its own normals so overlapping HeroForge
 // layers stop z-fighting. Smaller parts (overlays: decals, eyes, trim) move
 // further than the big base meshes, so they end up in front.
@@ -690,7 +697,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
       sheen: sheen === null ? 0 : sheen,
-      alpha: alpha === null ? 1 : alpha,
+      alpha: alpha !== null && alpha < 0.999 && (TRANSPARENT_SURFACES.has(surface) || (def && def.translucent)) ? alpha : 1,
       emissive,
       stops
     }
