@@ -45,12 +45,37 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 6
+GROUP_VERSION = 11
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.65  # celAmbient 0.2 x environment light - lifted to match the soft reference shading
 CEL_FADE = 0.05
 CEL_DESAT = 0.03
+
+# Polished-metal response: the base color is darkened so the specular band
+# reads as a highlight instead of blending into a matte albedo.
+METAL_BASE = 0.55
+# Fresnel edge added on metal silhouettes/creases (the band alone barely
+# catches boxy parts, the reference shows bright edges on the hammer frame).
+METAL_EDGE = 0.35
+
+# The glow is pushed past the tonemap and the bloom threshold so the halo
+# around glowing parts is wide and soft, like the HeroForge preview.
+GLOW_BOOST = 4.0
+
+# Glow spill: the shader output is pure emission, so scene lights never tint
+# the body. A proximity tint computed from the glow light's position brings
+# the green spill back onto the arm, sleeve, vest and pants near the hammer.
+SPILL_RADIUS = 28.0
+SPILL_STRENGTH = 0.5
+
+# Glass paints (see paint_alpha): the alpha channel of the color atlas is the
+# physical transparency of the paint. Below this mean alpha a paint is glass.
+GLASS_PAINT_ALPHA = 0.5
+# Glass look: opacity floor for a glass paint and the tint its white texture
+# picks up (HeroForge renders glass as pale green).
+GLASS_ALPHA = 0.6
+GLASS_TINT = (0.3, 0.4, 0.28)
 
 # Key-light direction (towards the light) when the scene has no sun lamp.
 DEFAULT_LIGHT_DIR = (0.39, 0.49, 0.78)
@@ -93,6 +118,75 @@ def surface_of(mat):
     return 'generic'
 
 
+_PIXELS = {}
+_PAINT_ALPHA = {}
+
+
+def _image_pixels(image):
+    """The image's RGBA floats, read once (cached by image name)."""
+    cached = _PIXELS.get(image.name)
+    if cached is None:
+        from array import array
+        width, height = image.size
+        data = array('f', [0.0]) * (width * height * 4)
+        image.pixels.foreach_get(data)
+        cached = (width, height, data)
+        _PIXELS[image.name] = cached
+    return cached
+
+
+def _base_image(mat):
+    """The image feeding the Principled's Base Color, if any."""
+    principled = next((n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    if not principled or not principled.inputs['Base Color'].is_linked:
+        return None
+    source = principled.inputs['Base Color'].links[0].from_node
+    return source.image if source.type == 'TEX_IMAGE' else None
+
+
+def _collect_paint_alpha():
+    """Mean atlas alpha per material, sampled at the faces that use it."""
+    sums = {}
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH' or not obj.material_slots:
+            continue
+        mesh = obj.data
+        uv = mesh.uv_layers.active
+        if not uv:
+            continue
+        uv_data = uv.data
+        for poly in mesh.polygons:
+            if poly.material_index >= len(obj.material_slots):
+                continue
+            mat = obj.material_slots[poly.material_index].material
+            if not mat or not mat.use_nodes:
+                continue
+            image = _base_image(mat)
+            if image is None or not image.size[0]:
+                continue
+            width, height, data = _image_pixels(image)
+            u, v = uv_data[poly.loop_indices[0]].uv
+            x = int(u * width) % width
+            y = int(v * height) % height
+            total, count = sums.get(mat.name, (0.0, 0))
+            sums[mat.name] = (total + data[(y * width + x) * 4 + 3], count + 1)
+    for name, (total, count) in sums.items():
+        _PAINT_ALPHA[name] = total / count
+
+
+def paint_alpha(mat):
+    """Mean alpha of the base-color texture under this material's faces.
+
+    HeroForge writes the physical transparency of a paint into the atlas
+    alpha channel. The GLB's hfSurface extras do not always agree with it
+    (the hammer's glass plate is tagged 'metal'), so the paint itself is the
+    more reliable family signal: a mean alpha well below 1 means glass.
+    """
+    if not _PAINT_ALPHA:
+        _collect_paint_alpha()
+    return _PAINT_ALPHA.get(mat.name, 1.0)
+
+
 def build_group():
     group = bpy.data.node_groups.get(GROUP_NAME)
     if group:
@@ -116,7 +210,11 @@ def build_group():
         ('Ambient', 'NodeSocketFloat'),
         ('Fade', 'NodeSocketFloat'),
         ('Specular', 'NodeSocketFloat'),
+        ('Metal', 'NodeSocketFloat'),
         ('Light Direction', 'NodeSocketVector'),
+        ('Glow Position', 'NodeSocketVector'),
+        ('Glow Color', 'NodeSocketColor'),
+        ('Glass', 'NodeSocketFloat'),
     ]
     for name, kind in inputs:
         group.interface.new_socket(name, in_out='INPUT', socket_type=kind)
@@ -139,7 +237,7 @@ def build_group():
     normal = geom.outputs['Normal']
     incoming = geom.outputs['Incoming']
 
-    # ── Lighting band ─────────────────────────────────────────────────
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Lighting band ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
     # HeroForge: band(smoothstep) on max(0, dot(normal, lightDir)) - the
     # ambient light never enters the band, so bright environments keep the
     # two-tone look.
@@ -174,13 +272,62 @@ def build_group():
     desat.inputs['Saturation'].default_value = 1.0 - CEL_DESAT
     links.new(group_in.outputs['Base Color'], desat.inputs['Color'])
 
+    # Glass paints are tinted: their atlas is white, HeroForge renders the
+    # glass green. Glass=0 leaves the color untouched.
+    glass_mix = node('ShaderNodeMixRGB', -450, 500, blend_type='MIX')
+    glass_mix.inputs['Color1'].default_value = (1, 1, 1, 1)
+    glass_mix.inputs['Color2'].default_value = (*GLASS_TINT, 1)
+    links.new(group_in.outputs['Glass'], glass_mix.inputs['Fac'])
+
+    tinted = node('ShaderNodeMixRGB', -300, 400, blend_type='MULTIPLY')
+    tinted.inputs['Fac'].default_value = 1.0
+    links.new(desat.outputs['Color'], tinted.inputs['Color1'])
+    links.new(glass_mix.outputs['Color'], tinted.inputs['Color2'])
+
     # albedo * light level
     lit = node('ShaderNodeMixRGB', -200, 300, blend_type='MULTIPLY')
     lit.inputs['Fac'].default_value = 1.0
-    links.new(desat.outputs['Color'], lit.inputs['Color1'])
+    links.new(tinted.outputs['Color'], lit.inputs['Color1'])
     links.new(level.outputs['Color'], lit.inputs['Color2'])
 
-    # ── Specular band ────────────────────────────────────────────────
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Metal response ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
+    # The metal family (hfSurface 'metal') gets its own mask: the exported
+    # paint metallic values are low (0.2), so the Principled Metallic alone
+    # would keep steel as matte as cloth. 'Metal' is 1 for that family.
+    metal = group_in.outputs['Metal']
+
+    # Base darkening: lit color * mix(1, METAL_BASE, metal).
+    metal_base = node('ShaderNodeMapRange', -450, -550, clamp=True)
+    metal_base.inputs['To Min'].default_value = 1.0
+    metal_base.inputs['To Max'].default_value = METAL_BASE
+    links.new(metal, metal_base.inputs['Value'])
+
+    # Fake environment on metal: up-facing faces catch the sky, undersides go
+    # dark - flat steel faces otherwise have no value variation at all.
+    nz = node('ShaderNodeSeparateXYZ', -800, -550)
+    links.new(normal, nz.inputs[0])
+    env = node('ShaderNodeMapRange', -600, -550, clamp=True)
+    env.inputs['From Min'].default_value = -1.0
+    env.inputs['From Max'].default_value = 1.0
+    env.inputs['To Min'].default_value = 0.45
+    env.inputs['To Max'].default_value = 1.35
+    links.new(nz.outputs['Z'], env.inputs['Value'])
+
+    env_mix = node('ShaderNodeMix', -450, -700, data_type='FLOAT')
+    links.new(metal, env_mix.inputs['Factor'])
+    env_mix.inputs['A'].default_value = 1.0
+    links.new(env.outputs['Result'], env_mix.inputs['B'])
+
+    dark_factor = node('ShaderNodeMath', -300, -550, operation='MULTIPLY')
+    links.new(metal_base.outputs['Result'], dark_factor.inputs[0])
+    links.new(env_mix.outputs['Result'], dark_factor.inputs[1])
+
+    metal_tint = node('ShaderNodeMixRGB', -200, 250, blend_type='MULTIPLY')
+    metal_tint.inputs['Fac'].default_value = 1.0
+    links.new(lit.outputs['Color'], metal_tint.inputs['Color1'])
+    links.new(dark_factor.outputs[0], metal_tint.inputs['Color2'])
+
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Specular band ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
     # Blinn-style: reflect the light direction and compare with the view.
     neg_light = node('ShaderNodeVectorMath', -1200, -100, operation='SCALE')
     links.new(group_in.outputs['Light Direction'], neg_light.inputs[0])
@@ -198,6 +345,16 @@ def build_group():
     spec_pos.inputs[1].default_value = 0.0
     links.new(spec_dot.outputs['Value'], spec_pos.inputs[0])
 
+    # Tighter band for the metal family: a crisp glint instead of a wash.
+    metal_band = node('ShaderNodeMapRange', -600, -300, clamp=True)
+    metal_band.inputs['From Min'].default_value = 0.88
+    metal_band.inputs['From Max'].default_value = 0.97
+    links.new(spec_pos.outputs[0], metal_band.inputs['Value'])
+
+    metal_banded = node('ShaderNodeMath', -450, -300, operation='MULTIPLY')
+    links.new(metal_band.outputs['Result'], metal_banded.inputs[0])
+    links.new(metal, metal_banded.inputs[1])
+
     spec_band = node('ShaderNodeMapRange', -600, -100, clamp=True)
     spec_band.inputs['From Min'].default_value = 0.84
     spec_band.inputs['From Max'].default_value = 0.93
@@ -207,16 +364,20 @@ def build_group():
     links.new(spec_band.outputs['Result'], metal_amount.inputs[0])
     links.new(group_in.outputs['Metallic'], metal_amount.inputs[1])
 
+    spec_mix = node('ShaderNodeMath', -350, -150, operation='MAXIMUM')
+    links.new(metal_amount.outputs[0], spec_mix.inputs[0])
+    links.new(metal_banded.outputs[0], spec_mix.inputs[1])
+
     spec_amount = node('ShaderNodeMath', -300, -100, operation='MULTIPLY')
-    links.new(metal_amount.outputs[0], spec_amount.inputs[0])
+    links.new(spec_mix.outputs[0], spec_amount.inputs[0])
     links.new(group_in.outputs['Specular'], spec_amount.inputs[1])
 
     spec_color = node('ShaderNodeMixRGB', -200, 100, blend_type='ADD')
     spec_color.inputs['Fac'].default_value = 1.0
-    links.new(lit.outputs['Color'], spec_color.inputs['Color1'])
+    links.new(metal_tint.outputs['Color'], spec_color.inputs['Color1'])
     links.new(spec_amount.outputs[0], spec_color.inputs['Color2'])
 
-    # ── Sheen rim ────────────────────────────────────────────────────
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Sheen rim ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
     facing = node('ShaderNodeLayerWeight', -850, -350)
     facing.inputs['Blend'].default_value = 0.3
     rim_ramp = node('ShaderNodeValToRGB', -650, -350)
@@ -228,19 +389,47 @@ def build_group():
 
     rim_amount = node('ShaderNodeMath', -450, -350, operation='MULTIPLY')
     links.new(rim_ramp.outputs['Color'], rim_amount.inputs[0])
-    links.new(group_in.outputs['Sheen'], rim_amount.inputs[1])
+    # Glass adds its own rim so its edges catch light even with no sheen.
+    glass_rim = node('ShaderNodeMath', -650, -450, operation='MULTIPLY')
+    glass_rim.inputs[1].default_value = 0.5
+    links.new(group_in.outputs['Glass'], glass_rim.inputs[0])
+    sheen_total = node('ShaderNodeMath', -550, -420, operation='ADD')
+    links.new(group_in.outputs['Sheen'], sheen_total.inputs[0])
+    links.new(glass_rim.outputs[0], sheen_total.inputs[1])
+    links.new(sheen_total.outputs[0], rim_amount.inputs[1])
 
     rim_add = node('ShaderNodeMixRGB', 0, -100, blend_type='ADD')
     rim_add.inputs['Fac'].default_value = 1.0
     links.new(spec_color.outputs['Color'], rim_add.inputs['Color1'])
     links.new(rim_amount.outputs[0], rim_add.inputs['Color2'])
 
-    # ── Emission and final shader ────────────────────────────────────
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Metal fresnel edge ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
+    edge_ramp = node('ShaderNodeValToRGB', -450, -700)
+    edge_ramp.color_ramp.elements[0].position = 0.55
+    edge_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
+    edge_ramp.color_ramp.elements[1].position = 0.9
+    edge_ramp.color_ramp.elements[1].color = (1, 1, 1, 1)
+    links.new(facing.outputs['Facing'], edge_ramp.inputs['Fac'])
+
+    edge_metal = node('ShaderNodeMath', -300, -700, operation='MULTIPLY')
+    links.new(edge_ramp.outputs['Color'], edge_metal.inputs[0])
+    links.new(metal, edge_metal.inputs[1])
+
+    edge_scale = node('ShaderNodeMath', -150, -700, operation='MULTIPLY')
+    edge_scale.inputs[1].default_value = METAL_EDGE
+    links.new(edge_metal.outputs[0], edge_scale.inputs[0])
+
+    edge_add = node('ShaderNodeMixRGB', 80, -150, blend_type='ADD')
+    edge_add.inputs['Fac'].default_value = 1.0
+    links.new(rim_add.outputs['Color'], edge_add.inputs['Color1'])
+    links.new(edge_scale.outputs[0], edge_add.inputs['Color2'])
+
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Emission and final shader ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
     # Saturation boost: the tonemap compresses paint colors, HeroForge's
     # preview keeps them vivid.
     vivid = node('ShaderNodeHueSaturation', 130, 100)
-    vivid.inputs['Saturation'].default_value = 1.5
-    links.new(rim_add.outputs['Color'], vivid.inputs['Color'])
+    vivid.inputs['Saturation'].default_value = 1.1
+    links.new(edge_add.outputs['Color'], vivid.inputs['Color'])
 
     toon = node('ShaderNodeEmission', 250, 100)
     links.new(vivid.outputs['Color'], toon.inputs['Color'])
@@ -248,7 +437,7 @@ def build_group():
     # AgX desaturates bright emission heavily, so the glow color is pushed a
     # little before it hits the tonemap - HeroForge's glow stays saturated.
     glow_sat = node('ShaderNodeHueSaturation', 0, -250)
-    glow_sat.inputs['Saturation'].default_value = 1.8
+    glow_sat.inputs['Saturation'].default_value = 1.3
     # The exported glow is cyan-ish; the reference glow is green, so the hue
     # is rotated slightly toward green.
     glow_sat.inputs['Hue'].default_value = 0.45
@@ -256,14 +445,44 @@ def build_group():
 
     glow = node('ShaderNodeEmission', 250, -200)
     links.new(glow_sat.outputs['Color'], glow.inputs['Color'])
-    links.new(group_in.outputs['Emission Strength'], glow.inputs['Strength'])
+    glow_boost = node('ShaderNodeMath', 130, -350, operation='MULTIPLY')
+    glow_boost.inputs[1].default_value = GLOW_BOOST
+    links.new(group_in.outputs['Emission Strength'], glow_boost.inputs[0])
+    links.new(glow_boost.outputs[0], glow.inputs['Strength'])
 
     # Transparency applies to the surface, not to the glow: a glowing glass
     # part is see-through AND fully bright, so the emission is added after the
     # alpha mix (otherwise a 0.06 alpha would dim the glow to 6%).
+    # Glass paints get an opacity floor: the raw atlas alpha is a mask, not
+    # the final opacity, and a 6% glass would be invisible.
+    alpha_curve = node('ShaderNodeMapRange', 400, -350, clamp=True)
+    links.new(group_in.outputs['Glass'], alpha_curve.inputs['Value'])
+    links.new(group_in.outputs['Alpha'], alpha_curve.inputs['To Min'])
+    alpha_curve.inputs['To Max'].default_value = GLASS_ALPHA
+
+    # The dark texels of a glass paint are its inked markings, not glass:
+    # keep them opaque so the pattern reads through the pane.
+    lum = node('ShaderNodeRGBToBW', 200, -550)
+    links.new(desat.outputs['Color'], lum.inputs['Color'])
+    ink = node('ShaderNodeMath', 350, -550, operation='SUBTRACT')
+    ink.inputs[0].default_value = 1.0
+    links.new(lum.outputs['Val'], ink.inputs[1])
+    ink_glass = node('ShaderNodeMath', 450, -550, operation='MULTIPLY')
+    links.new(ink.outputs[0], ink_glass.inputs[0])
+    links.new(group_in.outputs['Glass'], ink_glass.inputs[1])
+    inv_alpha = node('ShaderNodeMath', 550, -550, operation='SUBTRACT')
+    inv_alpha.inputs[0].default_value = 1.0
+    links.new(alpha_curve.outputs['Result'], inv_alpha.inputs[1])
+    ink_fac = node('ShaderNodeMath', 650, -550, operation='MULTIPLY')
+    links.new(ink_glass.outputs[0], ink_fac.inputs[0])
+    links.new(inv_alpha.outputs[0], ink_fac.inputs[1])
+    alpha_final = node('ShaderNodeMath', 750, -350, operation='ADD')
+    links.new(alpha_curve.outputs['Result'], alpha_final.inputs[0])
+    links.new(ink_fac.outputs[0], alpha_final.inputs[1])
+
     transparent = node('ShaderNodeBsdfTransparent', 500, -250)
     alpha_mix = node('ShaderNodeMixShader', 800, 150)
-    links.new(group_in.outputs['Alpha'], alpha_mix.inputs['Fac'])
+    links.new(alpha_final.outputs[0], alpha_mix.inputs['Fac'])
     links.new(transparent.outputs[0], alpha_mix.inputs[1])
     links.new(toon.outputs['Emission'], alpha_mix.inputs[2])
 
@@ -271,7 +490,67 @@ def build_group():
     links.new(alpha_mix.outputs['Shader'], add.inputs[0])
     links.new(glow.outputs['Emission'], add.inputs[1])
 
-    links.new(add.outputs['Shader'], group_out.inputs['Shader'])
+    # ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Glow light spill ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
+    # Distance to the glow light, smooth falloff, wrapped facing term: the
+    # surfaces nearest the hammer (arm, sleeve, vest, pants) pick up the glow
+    # color like real light spill. Driven by the scene's point light, so the
+    # tint follows whatever color/position that light has.
+    to_glow = node('ShaderNodeVectorMath', -400, -600, operation='SUBTRACT')
+    links.new(group_in.outputs['Glow Position'], to_glow.inputs[0])
+    links.new(geom.outputs['Position'], to_glow.inputs[1])
+
+    dist = node('ShaderNodeVectorMath', -250, -600, operation='LENGTH')
+    links.new(to_glow.outputs['Vector'], dist.inputs[0])
+
+    falloff = node('ShaderNodeMapRange', -100, -600, clamp=True)
+    falloff.inputs['From Min'].default_value = 0.0
+    falloff.inputs['From Max'].default_value = SPILL_RADIUS
+    falloff.inputs['To Min'].default_value = 1.0
+    falloff.inputs['To Max'].default_value = 0.0
+    links.new(dist.outputs['Value'], falloff.inputs['Value'])
+
+    falloff_sq = node('ShaderNodeMath', 50, -600, operation='MULTIPLY')
+    links.new(falloff.outputs['Result'], falloff_sq.inputs[0])
+    links.new(falloff.outputs['Result'], falloff_sq.inputs[1])
+
+    to_dir = node('ShaderNodeVectorMath', -250, -750, operation='NORMALIZE')
+    links.new(to_glow.outputs['Vector'], to_dir.inputs[0])
+
+    facing = node('ShaderNodeVectorMath', -100, -750, operation='DOT_PRODUCT')
+    links.new(normal, facing.inputs[0])
+    links.new(to_dir.outputs['Vector'], facing.inputs[1])
+
+    facing_pos = node('ShaderNodeMath', 50, -750, operation='MAXIMUM')
+    facing_pos.inputs[1].default_value = 0.0
+    links.new(facing.outputs['Value'], facing_pos.inputs[0])
+
+    # 0.25 + 0.75 * facing: a little wrap so silhouettes don't cut hard.
+    facing_wrap = node('ShaderNodeMath', 200, -750, operation='MULTIPLY_ADD')
+    links.new(facing_pos.outputs[0], facing_wrap.inputs[0])
+    facing_wrap.inputs[1].default_value = 0.75
+    facing_wrap.inputs[2].default_value = 0.25
+
+    amount = node('ShaderNodeMath', 350, -650, operation='MULTIPLY')
+    links.new(falloff_sq.outputs[0], amount.inputs[0])
+    links.new(facing_wrap.outputs[0], amount.inputs[1])
+
+    amount_scaled = node('ShaderNodeMath', 500, -650, operation='MULTIPLY')
+    links.new(amount.outputs[0], amount_scaled.inputs[0])
+    amount_scaled.inputs[1].default_value = SPILL_STRENGTH
+
+    spill_tint = node('ShaderNodeMixRGB', 650, -650, blend_type='MULTIPLY')
+    spill_tint.inputs['Fac'].default_value = 1.0
+    links.new(group_in.outputs['Glow Color'], spill_tint.inputs['Color1'])
+    links.new(amount_scaled.outputs[0], spill_tint.inputs['Color2'])
+
+    spill = node('ShaderNodeEmission', 800, -600)
+    links.new(spill_tint.outputs['Color'], spill.inputs['Color'])
+
+    spill_add = node('ShaderNodeAddShader', 1100, -100)
+    links.new(add.outputs['Shader'], spill_add.inputs[0])
+    links.new(spill.outputs['Emission'], spill_add.inputs[1])
+
+    links.new(spill_add.outputs['Shader'], group_out.inputs['Shader'])
     return group
 
 
@@ -369,7 +648,8 @@ def neutral_emission(color):
     return max(rgb) - min(rgb) < 0.08 and max(rgb) < 0.85
 
 
-def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
+def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
+                      glow_pos=(0.0, 0.0, 0.0), glow_color=(0.0, 0.0, 0.0, 1.0)):
     if not mat.use_nodes:
         return False
     tree = mat.node_tree
@@ -391,18 +671,31 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
         feeds['Emission Strength'] = (None, 0.0)
 
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
+
+    # Glass: the paint's own alpha decides. The hammer's plate is tagged
+    # 'metal' by the exporter but painted with a glass alpha mask.
+    glass_amount = 1.0 if paint_alpha(mat) < GLASS_PAINT_ALPHA else 0.0
+    transparent = glass_amount > 0 or surface_of(mat) in ('glass', 'gem', 'flame')
+
     if existing:
         # Already painted: refresh the look settings (the group may have been
         # rebuilt with new inputs since it was applied).
         existing.inputs['Ambient'].default_value = CEL_AMBIENT
         existing.inputs['Fade'].default_value = CEL_FADE
         existing.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
+        if 'Metal' in existing.inputs:
+            existing.inputs['Metal'].default_value = 1.0 if surface_of(mat) == 'metal' else 0.0
         existing.inputs['Light Direction'].default_value = light_dir
+        existing.inputs['Glow Position'].default_value = glow_pos
+        existing.inputs['Glow Color'].default_value = glow_color
+        existing.inputs['Glass'].default_value = glass_amount
         # Repair links and values severed by the older in-place rebuild, and
         # reconnect the output to the material if needed.
         sync_inputs(tree, existing, feeds)
         if not existing.outputs[0].is_linked:
             tree.links.new(existing.outputs[0], output.inputs['Surface'])
+        if hasattr(mat, 'surface_render_method') and transparent:
+            mat.surface_render_method = 'BLENDED'
         return False
 
     group_node = tree.nodes.new('ShaderNodeGroup')
@@ -415,7 +708,12 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     group_node.inputs['Ambient'].default_value = CEL_AMBIENT
     group_node.inputs['Fade'].default_value = CEL_FADE
     group_node.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
+    if 'Metal' in group_node.inputs:
+        group_node.inputs['Metal'].default_value = 1.0 if surface_of(mat) == 'metal' else 0.0
     group_node.inputs['Light Direction'].default_value = light_dir
+    group_node.inputs['Glow Position'].default_value = glow_pos
+    group_node.inputs['Glow Color'].default_value = glow_color
+    group_node.inputs['Glass'].default_value = glass_amount
 
     for link in list(tree.links):
         if link.to_node == output and link.to_socket.name == 'Surface':
@@ -426,7 +724,6 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     # uses it as part of the physical alpha). Only transparent surfaces get it:
     # on opaque paints the atlas alpha is empty padding and would punch holes
     # in clothing.
-    transparent = surface_of(mat) in ('glass', 'gem', 'flame')
     if transparent and 'Base Color' in feeds and feeds['Base Color'][0] is not None:
         source = feeds['Base Color'][0].node
         if source.type == 'TEX_IMAGE' and 'Alpha' in source.outputs:
@@ -512,12 +809,25 @@ def use_hf_view_transform():
     return settings.view_transform
 
 
+def glow_source():
+    """The light that drives the green glow: HF_Glow, else the strongest point lamp."""
+    lights = [o for o in bpy.context.scene.objects if o.type == 'LIGHT' and o.data.type == 'POINT']
+    if not lights:
+        return None
+    return next((o for o in lights if o.name.startswith('HF_Glow')),
+                max(lights, key=lambda o: o.data.energy))
+
+
 def apply_all():
+    _PAINT_ALPHA.clear()
     group = build_group()
     light_dir = sun_direction()
+    glow = glow_source()
+    glow_pos = tuple(glow.matrix_world.translation) if glow else (0.0, 0.0, 0.0)
+    glow_color = tuple(glow.data.color) + (1.0,) if glow else (0.0, 0.0, 0.0, 1.0)
     applied = 0
     for mat in used_materials():
-        if apply_to_material(mat, group, light_dir):
+        if apply_to_material(mat, group, light_dir, glow_pos, glow_color):
             applied += 1
     use_hf_view_transform()
     show_material_preview()
@@ -546,7 +856,7 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.3, size=7.0, strength=0.8):
+def setup_bloom(threshold=0.3, size=9.0, strength=1.2):
     """Bloom pass matching HeroForge's post (renders only).
 
     HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
@@ -588,7 +898,8 @@ def setup_bloom(threshold=0.3, size=7.0, strength=0.8):
         glare.inputs['Threshold'].default_value = threshold
         glare.inputs['Strength'].default_value = strength
         glare.inputs['Size'].default_value = size
-        glare.inputs['Saturation'].default_value = 1.2
+        glare.inputs['Saturation'].default_value = 1.1
+        glare.inputs['Smoothness'].default_value = 0.5
     except (KeyError, TypeError, AttributeError, ValueError):
         pass
 
@@ -601,7 +912,7 @@ def setup_bloom(threshold=0.3, size=7.0, strength=0.8):
     return True
 
 
-# ─── Add-on registration ──────────────────────────────────────────────────
+# ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ Add-on registration ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡ÃŽâ€œÃƒÂ¶Ãƒâ€¡
 
 class HEROSAVER_OT_apply_look(bpy.types.Operator):
     bl_idname = 'herosaver.apply_look'
@@ -661,4 +972,3 @@ if __name__ == '__main__':
         pass
     apply_all()
     setup_bloom()
-
