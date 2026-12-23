@@ -45,10 +45,10 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 3
+GROUP_VERSION = 4
 
 # HeroForge's look constants (from their shipped settings).
-CEL_AMBIENT = 0.3  # celAmbient 0.2 x environment light
+CEL_AMBIENT = 0.45  # celAmbient 0.2 x environment light
 CEL_FADE = 0.05
 CEL_DESAT = 0.03
 
@@ -236,8 +236,14 @@ def build_group():
     links.new(rim_amount.outputs[0], rim_add.inputs['Color2'])
 
     # ── Emission and final shader ────────────────────────────────────
+    # Saturation boost: the tonemap compresses paint colors, HeroForge's
+    # preview keeps them vivid.
+    vivid = node('ShaderNodeHueSaturation', 130, 100)
+    vivid.inputs['Saturation'].default_value = 1.15
+    links.new(rim_add.outputs['Color'], vivid.inputs['Color'])
+
     toon = node('ShaderNodeEmission', 250, 100)
-    links.new(rim_add.outputs['Color'], toon.inputs['Color'])
+    links.new(vivid.outputs['Color'], toon.inputs['Color'])
 
     # AgX desaturates bright emission heavily, so the glow color is pushed a
     # little before it hits the tonemap - HeroForge's glow stays saturated.
@@ -450,6 +456,19 @@ def show_material_preview():
     print(f'[Herosaver Plugin] viewports seen {seen}, switched to Material Preview {changed}')
 
 
+def use_hf_view_transform():
+    """HeroForge's preview is vivid - AgX mutes the paint colors badly."""
+    settings = bpy.context.scene.view_settings
+    for name in ('Khronos PBR Neutral', 'Filmic', 'Standard'):
+        try:
+            settings.view_transform = name
+        except TypeError:
+            continue
+        print(f'[Herosaver Plugin] view transform: {name}')
+        return name
+    return settings.view_transform
+
+
 def apply_all():
     group = build_group()
     light_dir = sun_direction()
@@ -457,6 +476,7 @@ def apply_all():
     for mat in used_materials():
         if apply_to_material(mat, group, light_dir):
             applied += 1
+    use_hf_view_transform()
     show_material_preview()
     print(f'[Herosaver Plugin] HeroForge Look applied to {applied} material(s)')
     # Diagnostic: a painted material whose Base Color is not linked would show

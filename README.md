@@ -38,7 +38,7 @@ The GLB export bakes the procedurally generated eye iris/sclera into the eye reg
 
 HeroForge's preview look comes from a custom real-time shader that glTF cannot carry, so the exporter and the add-on split the work: the userscript ships everything the data can express (geometry, atlas UVs, per-paint materials, metallic/roughness/sheen, emission, alpha for glass/gems/flames, occlusion, surface family) and [`tools/herosaver_plugin.py`](tools/herosaver_plugin.py) rebuilds HeroForge's actual shading model in Blender:
 
-- two-tone cel banding with HeroForge's own constants (terminator at 0.05, ambient floor 0.2, 3% desaturation),
+- two-tone cel banding with HeroForge's own constants (terminator at 0.05, ambient floor from celAmbient 0.2 × environment light, 3% desaturation),
 - a specular band scaled by metallic and the surface family (`hfSurface` from the GLB's material extras),
 - sheen rim, emission and alpha kept from the GLB,
 - HeroForge-style bloom in the compositor.
