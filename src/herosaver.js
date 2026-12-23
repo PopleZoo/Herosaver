@@ -685,6 +685,7 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     return {
       name,
       isMetal: surface === 'metal',
+      surface,
       metallic: metal === null ? fallback.metallic : metal,
       roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
@@ -930,6 +931,13 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         sheenFactor: pbr.sheen,
         alpha: pbr.alpha,
         occlusion: occlusionImage || undefined,
+        // Consumed by the Blender add-on (glTF extras become material custom
+        // properties on import): surface family, alpha and glow strength.
+        extras: {
+          hfSurface: pbr.surface || undefined,
+          hfAlpha: pbr.alpha !== undefined && pbr.alpha < 0.999 ? +pbr.alpha.toFixed(3) : undefined,
+          hfEmissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
+        },
         // A real glow mask wins over the flat paint factor.
         emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
         emissiveMap: emissiveImage,

@@ -1,20 +1,24 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (2, 1, 0),
+    'version': (3, 0, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
-    'description': 'Painterly shader and Kuwahara compositor pass for Herosaver GLB imports',
+    'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
     'category': 'Material'
 }
 
-"""Painterly treatment for Herosaver GLB imports.
+"""HeroForge look for Herosaver GLB imports.
 
-Based on the workflow from Comfee Mug's "Arcane Male Body" tutorial:
-  - hand-painted texture as the base
-  - noise-distorted UVs so the texture wobbles like brush strokes
-  - color ramps shaping the shading response
-  - a Kuwahara filter in the compositor for the painterly finish
+HeroForge's character preview uses a two-tone cel shader (numbers read from
+their shipped bundle):
+  - hard terminator band around NdotL 0.05, feathered by pixel width
+  - ambient floor of 0.2 under the band (celAmbient)
+  - 3% color desaturation, brightness 1
+  - emissive parts glow, followed by bloom in the compositor
+On top of that, this add-on keeps the data the Herosaver exporter puts in the
+GLB: per-paint metallic/roughness/sheen, alpha (glass, gems, flames), emission
+and the baked AO.
 
 Install (Blender 4.2+ / 5.x):
   Edit > Preferences > Add-ons > dropdown (top right) > Install from Disk...
@@ -23,32 +27,61 @@ Install (Blender 4.2+ / 5.x):
 Usage:
   1. Import a Herosaver GLB (File > Import > glTF).
   2. 3D viewport sidebar (N) > Herosaver tab:
-     - "Apply Herosaver Paint" wraps every material in an editable
-       "Herosaver Paint" node group and distorts the texture UVs with noise.
-     - "Setup Painterly Compositor" adds a Kuwahara + mix pass to the
-       compositor (applies to renders, F12 - not the viewport preview).
+     - "Apply HeroForge Look" swaps each used material for an editable
+       "HeroForge Look" node group (two-tone banding, ambient floor, specular
+       band, sheen rim, emission and alpha kept).
+     - "Setup HeroForge Bloom" adds the bloom/glare pass to the compositor
+       (applies to renders, F12 - not the viewport preview).
+
+  The look is an EEVEE shader (Shader to RGB) - the operator switches the
+  render engine to EEVEE if needed.
 """
 
 import bpy
 
-GROUP_NAME = 'Herosaver Paint'
+GROUP_NAME = 'HeroForge Look'
 
-# Per-family tweaks keyed by words that appear in the material names exported
-# by Herosaver (material names are HeroForge paint names).
-FAMILY_HINTS = [
-    (('metal', 'steel', 'bronze', 'gold', 'silver', 'iron', 'chrome', 'copper'), dict(rim=0.5, sat=1.0, rough=0.25, distort=0.02)),
-    (('skin', 'flesh', 'tone'), dict(rim=0.25, sat=1.05, rough=0.55, distort=0.035)),
-    (('hair',), dict(rim=0.4, sat=1.1, rough=0.4, distort=0.03)),
-    (('leather', 'cloth', 'fabric', 'silk', 'cashmere', 'wool'), dict(rim=0.15, sat=1.05, rough=0.85, distort=0.02)),
+# HeroForge's look constants (from their shipped settings).
+CEL_AMBIENT = 0.2
+CEL_FADE = 0.05
+CEL_DESAT = 0.03
+
+# Per-surface tweaks, keyed by the surface family. The exporter writes the
+# family into the material's glTF extras (hfSurface), which Blender imports as
+# a material custom property.
+SURFACE_SPEC = {
+    'metal': 0.6,
+    'gem': 1.0,
+    'glass': 1.0,
+    'eye': 0.4,
+    'teeth': 0.15,
+    'bone': 0.1,
+    'skin': 0.04,
+    'flame': 0.0,
+    'cloth': 0.0,
+    'fur': 0.0,
+}
+
+# Fallback when the GLB has no hfSurface property: guess from the paint name.
+NAME_HINTS = [
+    (('metal', 'steel', 'bronze', 'gold', 'silver', 'iron', 'chrome', 'copper'), 'metal'),
+    (('gem', 'crystal', 'diamond', 'ruby', 'emerald', 'sapphire'), 'gem'),
+    (('glass', 'potion'), 'glass'),
+    (('skin', 'flesh', 'tone'), 'skin'),
+    (('leather', 'cloth', 'fabric', 'silk', 'cashmere', 'wool'), 'cloth'),
+    (('hair',), 'fur'),
 ]
 
 
-def family_settings(name):
-    lowered = name.lower()
-    for words, settings in FAMILY_HINTS:
+def surface_of(mat):
+    surface = mat.get('hfSurface')
+    if surface:
+        return surface
+    lowered = mat.name.lower()
+    for words, family in NAME_HINTS:
         if any(w in lowered for w in words):
-            return settings
-    return dict(rim=0.3, sat=1.05, rough=0.6, distort=0.025)
+            return family
+    return 'generic'
 
 
 def build_group():
@@ -57,15 +90,20 @@ def build_group():
         return existing
 
     group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
-    group.interface.new_socket('Base Color', in_out='INPUT', socket_type='NodeSocketColor')
-    group.interface.new_socket('Metallic', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Roughness', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Sheen', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Alpha', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Emission Color', in_out='INPUT', socket_type='NodeSocketColor')
-    group.interface.new_socket('Emission Strength', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Rim Strength', in_out='INPUT', socket_type='NodeSocketFloat')
-    group.interface.new_socket('Saturation', in_out='INPUT', socket_type='NodeSocketFloat')
+    inputs = [
+        ('Base Color', 'NodeSocketColor'),
+        ('Metallic', 'NodeSocketFloat'),
+        ('Roughness', 'NodeSocketFloat'),
+        ('Sheen', 'NodeSocketFloat'),
+        ('Alpha', 'NodeSocketFloat'),
+        ('Emission Color', 'NodeSocketColor'),
+        ('Emission Strength', 'NodeSocketFloat'),
+        ('Ambient', 'NodeSocketFloat'),
+        ('Fade', 'NodeSocketFloat'),
+        ('Specular', 'NodeSocketFloat'),
+    ]
+    for name, kind in inputs:
+        group.interface.new_socket(name, in_out='INPUT', socket_type=kind)
     group.interface.new_socket('Shader', in_out='OUTPUT', socket_type='NodeSocketShader')
 
     nodes = group.nodes
@@ -78,106 +116,114 @@ def build_group():
             setattr(n, k, v)
         return n
 
-    group_in = node('NodeGroupInput', -900, 0)
-    group_out = node('NodeGroupOutput', 700, 0)
+    group_in = node('NodeGroupInput', -1600, 0)
+    group_out = node('NodeGroupOutput', 1200, 0)
 
-    # Painterly hue variation driven by a noise texture.
-    noise = node('ShaderNodeTexNoise', -700, 300, noise_dimensions='3D')
-    noise.inputs['Scale'].default_value = 7.0
-    noise.inputs['Detail'].default_value = 3.0
+    # ── Lighting signal ────────────────────────────────────────────────
+    # A white diffuse BSDF rendered to RGB gives the raw lighting term
+    # (NdotL * light color), which is then banded like HeroForge does.
+    diffuse = node('ShaderNodeBsdfDiffuse', -1400, 300)
+    diffuse.inputs['Color'].default_value = (1, 1, 1, 1)
+    to_rgb = node('ShaderNodeShaderToRGB', -1200, 300)
+    links.new(diffuse.outputs[0], to_rgb.inputs[0])
+    bw = node('ShaderNodeRGBToBW', -1050, 300)
+    links.new(to_rgb.outputs['Color'], bw.inputs['Color'])
 
-    hue_shift = node('ShaderNodeMapRange', -500, 300)
-    hue_shift.inputs['From Min'].default_value = 0.0
-    hue_shift.inputs['From Max'].default_value = 1.0
-    hue_shift.inputs['To Min'].default_value = 0.485
-    hue_shift.inputs['To Max'].default_value = 0.515
-    links.new(noise.outputs['Fac'], hue_shift.inputs['Value'])
+    # band = clamp((lighting - (fade - w)) / (2w)) with w = 0.02
+    lower = node('ShaderNodeMath', -1200, 100, operation='SUBTRACT')
+    upper = node('ShaderNodeMath', -1200, -50, operation='ADD')
+    lower.inputs[1].default_value = 0.02
+    upper.inputs[1].default_value = 0.02
+    links.new(group_in.outputs['Fade'], lower.inputs[0])
+    links.new(group_in.outputs['Fade'], upper.inputs[0])
 
-    hsv = node('ShaderNodeHueSaturation', -300, 200)
-    hsv.inputs['Saturation'].default_value = 1.05
-    links.new(group_in.outputs['Saturation'], hsv.inputs['Saturation'])
-    links.new(hue_shift.outputs['Result'], hsv.inputs['Hue'])
-    links.new(group_in.outputs['Base Color'], hsv.inputs['Color'])
+    band = node('ShaderNodeMapRange', -850, 300, clamp=True)
+    links.new(bw.outputs['Val'], band.inputs['Value'])
+    links.new(lower.outputs[0], band.inputs['From Min'])
+    links.new(upper.outputs[0], band.inputs['From Max'])
 
-    # Brush-texture bump.
-    bump = node('ShaderNodeBump', -300, -100)
-    bump.inputs['Strength'].default_value = 0.08
-    bump.inputs['Distance'].default_value = 0.02
-    links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    # light level = mix(ambient, 1, band)  (HeroForge's floor under the band)
+    level = node('ShaderNodeMixRGB', -650, 300, blend_type='MIX')
+    level.inputs['Color2'].default_value = (1, 1, 1, 1)
+    links.new(band.outputs['Result'], level.inputs['Fac'])
+    links.new(group_in.outputs['Ambient'], level.inputs['Color1'])
 
-    principled = node('ShaderNodeBsdfPrincipled', 0, 100)
-    links.new(hsv.outputs['Color'], principled.inputs['Base Color'])
-    links.new(group_in.outputs['Metallic'], principled.inputs['Metallic'])
-    links.new(group_in.outputs['Roughness'], principled.inputs['Roughness'])
-    links.new(bump.outputs['Normal'], principled.inputs['Normal'])
-    if 'Sheen Weight' in principled.inputs:
-        links.new(group_in.outputs['Sheen'], principled.inputs['Sheen Weight'])
-    # Keep the GLB's transparency and glow - dropping them turned glass, gems
-    # and glowing paints into plain opaque materials.
-    if 'Alpha' in principled.inputs:
-        links.new(group_in.outputs['Alpha'], principled.inputs['Alpha'])
-    if 'Emission Color' in principled.inputs:
-        links.new(group_in.outputs['Emission Color'], principled.inputs['Emission Color'])
-    if 'Emission Strength' in principled.inputs:
-        links.new(group_in.outputs['Emission Strength'], principled.inputs['Emission Strength'])
+    # Slight desaturation, like HeroForge's celColorDesat.
+    desat = node('ShaderNodeHueSaturation', -450, 300)
+    desat.inputs['Saturation'].default_value = 1.0 - CEL_DESAT
+    links.new(group_in.outputs['Base Color'], desat.inputs['Color'])
 
-    # Fresnel rim light.
-    layer = node('ShaderNodeLayerWeight', -700, -400)
-    layer.inputs['Blend'].default_value = 0.3
+    # albedo * light level
+    lit = node('ShaderNodeMixRGB', -200, 300, blend_type='MULTIPLY')
+    lit.inputs['Fac'].default_value = 1.0
+    links.new(desat.outputs['Color'], lit.inputs['Color1'])
+    links.new(level.outputs['Color'], lit.inputs['Color2'])
 
-    rim_ramp = node('ShaderNodeValToRGB', -500, -400)
+    # ── Specular band ─────────────────────────────────────────────────
+    glossy = node('ShaderNodeBsdfGlossy', -1400, -100)
+    links.new(group_in.outputs['Roughness'], glossy.inputs['Roughness'])
+    gloss_rgb = node('ShaderNodeShaderToRGB', -1200, -100)
+    links.new(glossy.outputs[0], gloss_rgb.inputs[0])
+    gloss_bw = node('ShaderNodeRGBToBW', -1050, -100)
+    links.new(gloss_rgb.outputs['Color'], gloss_bw.inputs['Color'])
+
+    gloss_band = node('ShaderNodeMapRange', -850, -100, clamp=True)
+    gloss_band.inputs['From Min'].default_value = 0.5
+    gloss_band.inputs['From Max'].default_value = 0.75
+    links.new(gloss_bw.outputs['Val'], gloss_band.inputs['Value'])
+
+    metal_amount = node('ShaderNodeMath', -650, -100, operation='MULTIPLY')
+    links.new(gloss_band.outputs['Result'], metal_amount.inputs[0])
+    links.new(group_in.outputs['Metallic'], metal_amount.inputs[1])
+
+    spec_amount = node('ShaderNodeMath', -450, -100, operation='MULTIPLY')
+    links.new(metal_amount.outputs[0], spec_amount.inputs[0])
+    links.new(group_in.outputs['Specular'], spec_amount.inputs[1])
+
+    spec_color = node('ShaderNodeMixRGB', -200, 100, blend_type='ADD')
+    spec_color.inputs['Fac'].default_value = 1.0
+    links.new(lit.outputs['Color'], spec_color.inputs['Color1'])
+    links.new(spec_amount.outputs[0], spec_color.inputs['Color2'])
+
+    # ── Sheen rim ─────────────────────────────────────────────────────
+    facing = node('ShaderNodeLayerWeight', -850, -350)
+    facing.inputs['Blend'].default_value = 0.3
+    rim_ramp = node('ShaderNodeValToRGB', -650, -350)
     rim_ramp.color_ramp.elements[0].position = 0.55
     rim_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
     rim_ramp.color_ramp.elements[1].position = 0.9
-    rim_ramp.color_ramp.elements[1].color = (1, 0.93, 0.85, 1)
-    links.new(layer.outputs['Facing'], rim_ramp.inputs['Fac'])
+    rim_ramp.color_ramp.elements[1].color = (1, 1, 1, 1)
+    links.new(facing.outputs['Facing'], rim_ramp.inputs['Fac'])
 
-    rim_strength = node('ShaderNodeMath', -300, -400, operation='MULTIPLY')
-    links.new(rim_ramp.outputs['Color'], rim_strength.inputs[0])
-    links.new(group_in.outputs['Rim Strength'], rim_strength.inputs[1])
+    rim_amount = node('ShaderNodeMath', -450, -350, operation='MULTIPLY')
+    links.new(rim_ramp.outputs['Color'], rim_amount.inputs[0])
+    links.new(group_in.outputs['Sheen'], rim_amount.inputs[1])
 
-    rim_emission = node('ShaderNodeEmission', 0, -300)
-    links.new(rim_strength.outputs['Value'], rim_emission.inputs['Strength'])
-    rim_emission.inputs['Color'].default_value = (1, 0.93, 0.85, 1)
+    rim_add = node('ShaderNodeMixRGB', 0, -100, blend_type='ADD')
+    rim_add.inputs['Fac'].default_value = 1.0
+    links.new(spec_color.outputs['Color'], rim_add.inputs['Color1'])
+    links.new(rim_amount.outputs[0], rim_add.inputs['Color2'])
 
-    add = node('ShaderNodeAddShader', 400, 0)
-    links.new(principled.outputs['BSDF'], add.inputs[0])
-    links.new(rim_emission.outputs['Emission'], add.inputs[1])
+    # ── Emission and final shader ─────────────────────────────────────
+    toon = node('ShaderNodeEmission', 250, 100)
+    links.new(rim_add.outputs['Color'], toon.inputs['Color'])
 
-    links.new(add.outputs['Shader'], group_out.inputs['Shader'])
+    glow = node('ShaderNodeEmission', 250, -200)
+    links.new(group_in.outputs['Emission Color'], glow.inputs['Color'])
+    links.new(group_in.outputs['Emission Strength'], glow.inputs['Strength'])
 
+    add = node('ShaderNodeAddShader', 500, 0)
+    links.new(toon.outputs['Emission'], add.inputs[0])
+    links.new(glow.outputs['Emission'], add.inputs[1])
+
+    transparent = node('ShaderNodeBsdfTransparent', 500, -250)
+    alpha_mix = node('ShaderNodeMixShader', 800, 0)
+    links.new(group_in.outputs['Alpha'], alpha_mix.inputs['Fac'])
+    links.new(transparent.outputs[0], alpha_mix.inputs[1])
+    links.new(add.outputs['Shader'], alpha_mix.inputs[2])
+
+    links.new(alpha_mix.outputs['Shader'], group_out.inputs['Shader'])
     return group
-
-
-def add_uv_distortion(tree, texture, amount, scale):
-    """Wobble the texture lookup with noise (the tutorial's brush-stroke UVs)."""
-    texcoord = tree.nodes.new('ShaderNodeTexCoord')
-    texcoord.location = (texture.location.x - 700, texture.location.y)
-
-    noise = tree.nodes.new('ShaderNodeTexNoise')
-    noise.location = (texture.location.x - 700, texture.location.y - 200)
-    noise.inputs['Scale'].default_value = scale
-    noise.inputs['Detail'].default_value = 4.0
-
-    subtract = tree.nodes.new('ShaderNodeVectorMath')
-    subtract.operation = 'SUBTRACT'
-    subtract.location = (texture.location.x - 500, texture.location.y - 200)
-    subtract.inputs[1].default_value = (0.5, 0.5, 0.5)
-
-    multiply = tree.nodes.new('ShaderNodeVectorMath')
-    multiply.operation = 'MULTIPLY'
-    multiply.location = (texture.location.x - 350, texture.location.y - 200)
-    multiply.inputs[1].default_value = (amount, amount, 0.0)
-
-    add = tree.nodes.new('ShaderNodeVectorMath')
-    add.operation = 'ADD'
-    add.location = (texture.location.x - 200, texture.location.y)
-
-    tree.links.new(noise.outputs['Color'], subtract.inputs[0])
-    tree.links.new(subtract.outputs['Vector'], multiply.inputs[0])
-    tree.links.new(texcoord.outputs['UV'], add.inputs[0])
-    tree.links.new(multiply.outputs['Vector'], add.inputs[1])
-    tree.links.new(add.outputs['Vector'], texture.inputs['Vector'])
 
 
 def socket_feed(tree, node, name):
@@ -200,54 +246,43 @@ def apply_to_material(mat, group):
     if any(n.type == 'GROUP' and n.node_tree == group for n in tree.nodes):
         return False
 
-    base = None
-    for link in tree.links:
-        if link.to_node == principled and link.to_socket.name == 'Base Color':
-            base = link.from_socket
-            break
-
-    alpha_link, alpha_value = socket_feed(tree, principled, 'Alpha')
-    emit_link, emit_value = socket_feed(tree, principled, 'Emission Color')
-    strength_link, strength_value = socket_feed(tree, principled, 'Emission Strength')
-
-    settings = family_settings(mat.name)
-
-    # Distort the UVs feeding the base color texture.
-    if base and base.node.type == 'TEX_IMAGE' and not any(
-        n.type == 'VECT_MATH' and n.operation == 'ADD' and n.inputs[0].links and n.inputs[0].links[0].from_node.type == 'TEX_COORD'
-        for n in tree.nodes
-    ):
-        add_uv_distortion(tree, base.node, settings['distort'], 9.0)
+    feeds = {}
+    for name in ('Base Color', 'Metallic', 'Roughness', 'Sheen Weight', 'Alpha', 'Emission Color', 'Emission Strength'):
+        feeds[name] = socket_feed(tree, principled, name)
 
     group_node = tree.nodes.new('ShaderNodeGroup')
     group_node.node_tree = group
     group_node.location = (principled.location.x, principled.location.y - 260)
     group_node.label = GROUP_NAME
 
-    if base:
-        tree.links.new(base, group_node.inputs['Base Color'])
-    else:
-        group_node.inputs['Base Color'].default_value = principled.inputs['Base Color'].default_value
-    group_node.inputs['Metallic'].default_value = principled.inputs['Metallic'].default_value
-    group_node.inputs['Roughness'].default_value = min(settings['rough'], max(principled.inputs['Roughness'].default_value, 0.05))
-    group_node.inputs['Sheen'].default_value = principled.inputs['Sheen Weight'].default_value if 'Sheen Weight' in principled.inputs else 0
-    group_node.inputs['Rim Strength'].default_value = settings['rim']
-    group_node.inputs['Saturation'].default_value = settings['sat']
-
-    def feed(group_input, link, value):
+    def feed(group_input, principled_input):
+        link, value = feeds[principled_input]
         if link is not None:
             tree.links.new(link, group_node.inputs[group_input])
         elif value is not None:
             group_node.inputs[group_input].default_value = value
 
-    feed('Alpha', alpha_link, alpha_value)
-    feed('Emission Color', emit_link, emit_value)
-    feed('Emission Strength', strength_link, strength_value)
+    feed('Base Color', 'Base Color')
+    feed('Metallic', 'Metallic')
+    feed('Roughness', 'Roughness')
+    feed('Sheen', 'Sheen Weight')
+    feed('Alpha', 'Alpha')
+    feed('Emission Color', 'Emission Color')
+    feed('Emission Strength', 'Emission Strength')
+
+    group_node.inputs['Ambient'].default_value = CEL_AMBIENT
+    group_node.inputs['Fade'].default_value = CEL_FADE
+    group_node.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
 
     for link in list(tree.links):
         if link.to_node == output and link.to_socket.name == 'Surface':
             tree.links.remove(link)
     tree.links.new(group_node.outputs['Shader'], output.inputs['Surface'])
+
+    # Alpha needs a blended render method in EEVEE Next.
+    alpha_link, alpha_value = feeds['Alpha']
+    if hasattr(mat, 'surface_render_method') and (alpha_link is not None or (alpha_value or 1) < 0.999):
+        mat.surface_render_method = 'BLENDED'
     return True
 
 
@@ -262,93 +297,104 @@ def used_materials():
     return used
 
 
+def use_eevee():
+    """Shader to RGB only works in EEVEE - switch if the file is on Cycles."""
+    scene = bpy.context.scene
+    engines = [i.identifier for i in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items]
+    eevee = next((e for e in engines if 'EEVEE' in e), None)
+    if eevee and scene.render.engine != eevee:
+        scene.render.engine = eevee
+
+
 def apply_all():
+    use_eevee()
     group = build_group()
     applied = 0
     for mat in used_materials():
         if apply_to_material(mat, group):
             applied += 1
-    print(f'[Herosaver Plugin] applied to {applied} material(s)')
+    print(f'[Herosaver Plugin] HeroForge Look applied to {applied} material(s)')
     return applied
 
 
-def setup_compositor(mix=0.65, size=6):
-    """Kuwahara + mix + glare pass for the painterly finish (renders only).
-
-    Blender 5.x compositing lives in scene.compositing_node_group (a node
-    tree) with a NodeGroupOutput as the final output - the old
-    scene.node_tree / Composite node no longer exists.
-    """
-    scene = bpy.context.scene
-    tree = scene.compositing_node_group
+def compositor_tree(scene):
+    """The compositor node tree for both Blender 4.x and 5.x APIs."""
+    tree = getattr(scene, 'compositing_node_group', None)
+    if tree is None and hasattr(scene, 'node_tree'):
+        scene.use_nodes = True
+        tree = scene.node_tree
     if tree is None:
         tree = bpy.data.node_groups.new('Compositor', 'CompositorNodeTree')
         scene.compositing_node_group = tree
+    return tree
+
+
+def setup_bloom(threshold=0.8, size=7):
+    """Bloom pass matching HeroForge's post (renders only)."""
+    tree = compositor_tree(bpy.context.scene)
 
     render_layers = next((n for n in tree.nodes if n.type == 'R_LAYERS'), None)
     if not render_layers:
         render_layers = tree.nodes.new('CompositorNodeRLayers')
-    output = next((n for n in tree.nodes if n.type == 'GROUP_OUTPUT'), None)
+    output = next((n for n in tree.nodes if n.type in ('GROUP_OUTPUT', 'COMPOSITE')), None)
     if not output:
-        output = tree.nodes.new('NodeGroupOutput')
-    if any(n.type == 'KUWAHARA' for n in tree.nodes):
+        try:
+            output = tree.nodes.new('NodeGroupOutput')
+        except RuntimeError:
+            output = tree.nodes.new('CompositorNodeComposite')
+    if any(n.type == 'GLARE' for n in tree.nodes):
         return False
 
-    kuwahara = tree.nodes.new('CompositorNodeKuwahara')
-    kuwahara.location = (-200, 200)
-    try:
-        kuwahara.inputs['Size'].default_value = size
-    except (KeyError, TypeError, AttributeError):
-        pass
-
-    mix_node = tree.nodes.new('ShaderNodeMixRGB')
-    mix_node.location = (100, 200)
-    mix_node.inputs['Factor'].default_value = mix
-
-    tree.links.new(render_layers.outputs['Image'], kuwahara.inputs['Image'])
-    tree.links.new(render_layers.outputs['Image'], mix_node.inputs['Color1'])
-    tree.links.new(kuwahara.outputs['Image'], mix_node.inputs['Color2'])
-
-    # Bloom on top: glowing parts are only vivid with a glare pass.
     glare = tree.nodes.new('CompositorNodeGlare')
     glare.location = (300, 200)
+    # Blender 4.x exposes these as properties, 5.x as sockets - set both.
+    try:
+        glare.glare_type = 'FOG_GLOW'
+        glare.quality = 'HIGH'
+        glare.threshold = threshold
+        glare.size = size
+    except (AttributeError, TypeError):
+        pass
     try:
         glare.inputs['Type'].default_value = 'Fog Glow'
         glare.inputs['Quality'].default_value = 'High'
-        glare.inputs['Threshold'].default_value = 1.0
-        glare.inputs['Size'].default_value = 8
+        glare.inputs['Threshold'].default_value = threshold
+        glare.inputs['Size'].default_value = size
     except (KeyError, TypeError, AttributeError, ValueError):
         pass
 
-    tree.links.new(mix_node.outputs['Color'], glare.inputs['Image'])
-    tree.links.new(glare.outputs['Image'], output.inputs[0])
-    print(f'[Herosaver Plugin] compositor set up (Kuwahara size {size}, mix {mix}, glare)')
+    tree.links.new(render_layers.outputs['Image'], glare.inputs['Image'])
+    if output.type == 'GROUP_OUTPUT':
+        tree.links.new(glare.outputs['Image'], output.inputs[0])
+    else:
+        tree.links.new(glare.outputs['Image'], output.inputs['Image'])
+    print(f'[Herosaver Plugin] bloom set up (threshold {threshold}, size {size})')
     return True
 
 
 # ─── Add-on registration ──────────────────────────────────────────────────
 
-class HEROSAVER_OT_apply_paint(bpy.types.Operator):
-    bl_idname = 'herosaver.apply_paint'
-    bl_label = 'Apply Herosaver Paint'
-    bl_description = 'Wrap every material in a painterly shader with noise-distorted UVs'
+class HEROSAVER_OT_apply_look(bpy.types.Operator):
+    bl_idname = 'herosaver.apply_look'
+    bl_label = 'Apply HeroForge Look'
+    bl_description = 'Rebuild each material as a two-tone cel shader matching the HeroForge preview'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
         count = apply_all()
-        self.report({'INFO'}, f'Herosaver Paint applied to {count} material(s)')
+        self.report({'INFO'}, f'HeroForge Look applied to {count} material(s)')
         return {'FINISHED'}
 
 
-class HEROSAVER_OT_setup_compositor(bpy.types.Operator):
-    bl_idname = 'herosaver.setup_compositor'
-    bl_label = 'Setup Painterly Compositor'
-    bl_description = 'Add a Kuwahara + mix pass to the compositor (applies to renders, not the viewport)'
+class HEROSAVER_OT_setup_bloom(bpy.types.Operator):
+    bl_idname = 'herosaver.setup_bloom'
+    bl_label = 'Setup HeroForge Bloom'
+    bl_description = 'Add the bloom/glare pass to the compositor (applies to renders, not the viewport)'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        changed = setup_compositor()
-        self.report({'INFO'}, 'Compositor updated' if changed else 'Kuwahara pass already present')
+        changed = setup_bloom()
+        self.report({'INFO'}, 'Bloom added' if changed else 'Bloom pass already present')
         return {'FINISHED'}
 
 
@@ -361,11 +407,11 @@ class HEROSAVER_PT_panel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator('herosaver.apply_paint', text='Apply Herosaver Paint')
-        layout.operator('herosaver.setup_compositor', text='Setup Painterly Compositor')
+        layout.operator('herosaver.apply_look', text='Apply HeroForge Look')
+        layout.operator('herosaver.setup_bloom', text='Setup HeroForge Bloom')
 
 
-CLASSES = (HEROSAVER_OT_apply_paint, HEROSAVER_OT_setup_compositor, HEROSAVER_PT_panel)
+CLASSES = (HEROSAVER_OT_apply_look, HEROSAVER_OT_setup_bloom, HEROSAVER_PT_panel)
 
 
 def register():
@@ -385,4 +431,4 @@ if __name__ == '__main__':
     except ValueError:
         pass
     apply_all()
-    setup_compositor()
+    setup_bloom()

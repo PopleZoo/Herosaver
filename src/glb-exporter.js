@@ -191,6 +191,7 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       }
       extensionsUsed.add('KHR_materials_clearcoat')
     }
+    if (group.extras) material.extras = group.extras
     if (group.occlusion) material.occlusionTexture = { index: addTexture(group.occlusion) }
     if (group.alpha !== undefined && group.alpha < 0.999) {
       // Only the alpha component is ours: the RGB factor may already carry a
