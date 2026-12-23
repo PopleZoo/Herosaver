@@ -317,6 +317,10 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
 
     migrate_legacy_groups(tree, group)
 
+    feeds = {}
+    for name in ('Base Color', 'Metallic', 'Roughness', 'Sheen Weight', 'Alpha', 'Emission Color', 'Emission Strength'):
+        feeds[name] = socket_feed(tree, principled, name)
+
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
     if existing:
         # Already painted: refresh the look settings (the group may have been
@@ -325,11 +329,20 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
         existing.inputs['Fade'].default_value = CEL_FADE
         existing.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
         existing.inputs['Light Direction'].default_value = light_dir
+        # Repair links severed by the older in-place rebuild: reconnect group
+        # inputs from the Principled, and the output to the material.
+        feed_map = (
+            ('Base Color', 'Base Color'), ('Metallic', 'Metallic'), ('Roughness', 'Roughness'),
+            ('Sheen', 'Sheen Weight'), ('Alpha', 'Alpha'),
+            ('Emission Color', 'Emission Color'), ('Emission Strength', 'Emission Strength')
+        )
+        for group_input, principled_input in feed_map:
+            link, _ = feeds[principled_input]
+            if link is not None and not existing.inputs[group_input].is_linked:
+                tree.links.new(link, existing.inputs[group_input])
+        if not existing.outputs[0].is_linked:
+            tree.links.new(existing.outputs[0], output.inputs['Surface'])
         return False
-
-    feeds = {}
-    for name in ('Base Color', 'Metallic', 'Roughness', 'Sheen Weight', 'Alpha', 'Emission Color', 'Emission Strength'):
-        feeds[name] = socket_feed(tree, principled, name)
 
     group_node = tree.nodes.new('ShaderNodeGroup')
     group_node.node_tree = group
