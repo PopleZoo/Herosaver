@@ -306,6 +306,37 @@ def migrate_legacy_groups(tree, group):
     return bool(legacy)
 
 
+# Group input <- Principled input.
+MAPPING = (
+    ('Base Color', 'Base Color'),
+    ('Metallic', 'Metallic'),
+    ('Roughness', 'Roughness'),
+    ('Sheen', 'Sheen Weight'),
+    ('Alpha', 'Alpha'),
+    ('Emission Color', 'Emission Color'),
+    ('Emission Strength', 'Emission Strength'),
+)
+
+
+def sync_inputs(tree, target, feeds):
+    """Feed the group node from the Principled: link when the source is
+    linked, plain value otherwise. Existing links on the target are kept."""
+    for group_input, principled_input in MAPPING:
+        if group_input not in target.inputs:
+            continue
+        socket = target.inputs[group_input]
+        if socket.is_linked:
+            continue
+        link, value = feeds[principled_input]
+        if link is not None:
+            tree.links.new(link, socket)
+        elif value is not None:
+            try:
+                socket.default_value = value
+            except (TypeError, ValueError):
+                pass
+
+
 def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     if not mat.use_nodes:
         return False
@@ -329,17 +360,9 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
         existing.inputs['Fade'].default_value = CEL_FADE
         existing.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
         existing.inputs['Light Direction'].default_value = light_dir
-        # Repair links severed by the older in-place rebuild: reconnect group
-        # inputs from the Principled, and the output to the material.
-        feed_map = (
-            ('Base Color', 'Base Color'), ('Metallic', 'Metallic'), ('Roughness', 'Roughness'),
-            ('Sheen', 'Sheen Weight'), ('Alpha', 'Alpha'),
-            ('Emission Color', 'Emission Color'), ('Emission Strength', 'Emission Strength')
-        )
-        for group_input, principled_input in feed_map:
-            link, _ = feeds[principled_input]
-            if link is not None and not existing.inputs[group_input].is_linked:
-                tree.links.new(link, existing.inputs[group_input])
+        # Repair links and values severed by the older in-place rebuild, and
+        # reconnect the output to the material if needed.
+        sync_inputs(tree, existing, feeds)
         if not existing.outputs[0].is_linked:
             tree.links.new(existing.outputs[0], output.inputs['Surface'])
         return False
@@ -349,20 +372,7 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     group_node.location = (principled.location.x, principled.location.y - 260)
     group_node.label = GROUP_NAME
 
-    def feed(group_input, principled_input):
-        link, value = feeds[principled_input]
-        if link is not None:
-            tree.links.new(link, group_node.inputs[group_input])
-        elif value is not None:
-            group_node.inputs[group_input].default_value = value
-
-    feed('Base Color', 'Base Color')
-    feed('Metallic', 'Metallic')
-    feed('Roughness', 'Roughness')
-    feed('Sheen', 'Sheen Weight')
-    feed('Alpha', 'Alpha')
-    feed('Emission Color', 'Emission Color')
-    feed('Emission Strength', 'Emission Strength')
+    sync_inputs(tree, group_node, feeds)
 
     group_node.inputs['Ambient'].default_value = CEL_AMBIENT
     group_node.inputs['Fade'].default_value = CEL_FADE
