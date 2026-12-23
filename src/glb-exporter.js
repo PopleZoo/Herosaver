@@ -196,9 +196,11 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       material.emissiveFactor = group.emissive || [1, 1, 1]
     } else if (group.emissive && group.emissive.some(x => x > 0.001)) {
       material.emissiveFactor = group.emissive
-      // Modulate by the albedo so only the bright parts glow - a flat factor
-      // would light up the black texels of the same material too.
-      if (baseTextureIndex !== null) material.emissiveTexture = { index: baseTextureIndex }
+      if (group.emissiveStrength) {
+        material.extensions = material.extensions || {}
+        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
+        extensionsUsed.add('KHR_materials_emissive_strength')
+      }
     }
     materialsJson.push(material)
 

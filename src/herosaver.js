@@ -641,18 +641,25 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
     const sheen = avg(def.sheen)
 
     // Emissive glow: `emissive` stops are 0..255, `emissiveHSV` stops are 0..1.
+    // Weak default glow (most paints carry ~0.15 red) is ignored - it only
+    // tints the albedo - while real glows (bright greens, whites) are kept.
     const emissive = (() => {
+      let stops = null
       if (Array.isArray(def.emissive)) {
-        const stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3)
-        if (!stops.length) return null
-        const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
-        return sum.map(x => x / stops.length / 255)
+        stops = def.emissive.filter(s => Array.isArray(s) && s.length >= 3)
+        if (stops.length) {
+          const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+          const rgb = sum.map(x => x / stops.length / 255)
+          return Math.max(...rgb) > 0.25 ? rgb : null
+        }
       }
       if (Array.isArray(def.emissiveHSV)) {
-        const stops = def.emissiveHSV.filter(s => Array.isArray(s) && s.length >= 3).map(([h, s, v]) => hsvToRgb(h, s, v))
-        if (!stops.length) return null
-        const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
-        return sum.map(x => x / stops.length)
+        stops = def.emissiveHSV.filter(s => Array.isArray(s) && s.length >= 3).map(([h, s, v]) => hsvToRgb(h, s, v))
+        if (stops.length) {
+          const sum = stops.reduce((acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]], [0, 0, 0])
+          const rgb = sum.map(x => x / stops.length)
+          return Math.max(...rgb) > 0.25 ? rgb : null
+        }
       }
       return null
     })()
@@ -866,7 +873,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         sheenFactor: pbr.sheen,
         // A real glow mask wins over the flat paint factor.
         emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
-        emissiveMap: emissiveImage
+        emissiveMap: emissiveImage,
+        emissiveStrength: !emissiveImage && pbr.emissive ? 2 : undefined
       }
     })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)
