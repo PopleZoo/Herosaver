@@ -43,6 +43,9 @@ import bpy
 from mathutils import Vector
 
 GROUP_NAME = 'HeroForge Look'
+# Bumped whenever the group's node wiring changes: an older group in the .blend
+# is then parked as "(legacy)" and its users migrated on the next Apply.
+GROUP_VERSION = 3
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.3  # celAmbient 0.2 x environment light
@@ -93,8 +96,7 @@ def surface_of(mat):
 def build_group():
     group = bpy.data.node_groups.get(GROUP_NAME)
     if group:
-        input_names = [s.name for s in group.interface.items_tree if getattr(s, 'in_out', None) == 'INPUT']
-        if 'Light Direction' in input_names:
+        if group.get('hfVersion') == GROUP_VERSION:
             return group
         # Older version of the group. It is still referenced by group nodes
         # in user materials, and mutating its sockets would break their
@@ -102,6 +104,7 @@ def build_group():
         # nodes get migrated in apply_to_material.
         group.name = GROUP_NAME + ' (legacy)'
     group = bpy.data.node_groups.new(GROUP_NAME, 'ShaderNodeTree')
+    group['hfVersion'] = GROUP_VERSION
     inputs = [
         ('Base Color', 'NodeSocketColor'),
         ('Metallic', 'NodeSocketFloat'),
@@ -246,17 +249,20 @@ def build_group():
     links.new(glow_sat.outputs['Color'], glow.inputs['Color'])
     links.new(group_in.outputs['Emission Strength'], glow.inputs['Strength'])
 
-    add = node('ShaderNodeAddShader', 500, 0)
-    links.new(toon.outputs['Emission'], add.inputs[0])
-    links.new(glow.outputs['Emission'], add.inputs[1])
-
+    # Transparency applies to the surface, not to the glow: a glowing glass
+    # part is see-through AND fully bright, so the emission is added after the
+    # alpha mix (otherwise a 0.06 alpha would dim the glow to 6%).
     transparent = node('ShaderNodeBsdfTransparent', 500, -250)
-    alpha_mix = node('ShaderNodeMixShader', 800, 0)
+    alpha_mix = node('ShaderNodeMixShader', 800, 150)
     links.new(group_in.outputs['Alpha'], alpha_mix.inputs['Fac'])
     links.new(transparent.outputs[0], alpha_mix.inputs[1])
-    links.new(add.outputs['Shader'], alpha_mix.inputs[2])
+    links.new(toon.outputs['Emission'], alpha_mix.inputs[2])
 
-    links.new(alpha_mix.outputs['Shader'], group_out.inputs['Shader'])
+    add = node('ShaderNodeAddShader', 1000, 0)
+    links.new(alpha_mix.outputs['Shader'], add.inputs[0])
+    links.new(glow.outputs['Emission'], add.inputs[1])
+
+    links.new(add.outputs['Shader'], group_out.inputs['Shader'])
     return group
 
 
