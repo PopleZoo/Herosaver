@@ -511,12 +511,28 @@ const offsetParts = (triangles, strength) => {
   })
 }
 
+// Atlas targets are only re-rendered when HeroForge marks them dirty - reading
+// them at export time can return a stale (white) emissive atlas. Force a bake
+// and let the render loop run a moment before the pixels are read.
+const refreshAtlases = async () => {
+  const bake = getColorBake()
+  const display = bake && (bake.display || (bake.atlasBaker && bake.atlasBaker.display))
+  try {
+    if (display && display.requestRefresh) display.requestRefresh()
+  } catch (err) {
+    console.warn('[Herosaver] atlas refresh failed:', err)
+  }
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  await new Promise(resolve => setTimeout(resolve, 400))
+}
+
 // export character as GLB split into one material per HeroForge paint (named
 // after the paint, e.g. "Autumn Spirit"), each with the shared color atlas and
 // the paint's own metallic/roughness values. Parts without paint entries fall
 // back to their surface family or the baked physical atlas.
-window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
+window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
   const base = getFileBase()
+  await refreshAtlases()
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
     console.warn('[Herosaver] no color atlas available')
@@ -848,7 +864,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
       let samples = 0
       let min = 255
       let max = 0
-      for (let i = 0; i < data.length; i += 4 * 97) {
+      // Every pixel: a small decal glow must not be missed by sampling.
+      for (let i = 0; i < data.length; i += 4) {
         const l = Math.max(data[i], data[i + 1], data[i + 2])
         if (l < min) min = l
         if (l > max) max = l
@@ -967,7 +984,8 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
 
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
-window.saveTextures = () => {
+window.saveTextures = async () => {
+  await refreshAtlases()
   const seen = new Set()
 
   const saveTarget = (name, target) => {

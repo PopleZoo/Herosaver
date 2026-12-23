@@ -48,7 +48,7 @@ GROUP_NAME = 'HeroForge Look'
 GROUP_VERSION = 6
 
 # HeroForge's look constants (from their shipped settings).
-CEL_AMBIENT = 0.45  # celAmbient 0.2 x environment light
+CEL_AMBIENT = 0.65  # celAmbient 0.2 x environment light - lifted to match the soft reference shading
 CEL_FADE = 0.05
 CEL_DESAT = 0.03
 
@@ -239,7 +239,7 @@ def build_group():
     # Saturation boost: the tonemap compresses paint colors, HeroForge's
     # preview keeps them vivid.
     vivid = node('ShaderNodeHueSaturation', 130, 100)
-    vivid.inputs['Saturation'].default_value = 1.15
+    vivid.inputs['Saturation'].default_value = 1.5
     links.new(rim_add.outputs['Color'], vivid.inputs['Color'])
 
     toon = node('ShaderNodeEmission', 250, 100)
@@ -249,6 +249,9 @@ def build_group():
     # little before it hits the tonemap - HeroForge's glow stays saturated.
     glow_sat = node('ShaderNodeHueSaturation', 0, -250)
     glow_sat.inputs['Saturation'].default_value = 1.8
+    # The exported glow is cyan-ish; the reference glow is green, so the hue
+    # is rotated slightly toward green.
+    glow_sat.inputs['Hue'].default_value = 0.45
     links.new(group_in.outputs['Emission Color'], glow_sat.inputs['Color'])
 
     glow = node('ShaderNodeEmission', 250, -200)
@@ -355,6 +358,17 @@ def sync_inputs(tree, target, feeds):
                 pass
 
 
+def neutral_emission(color):
+    """A near-gray emission color is importer noise, not glow.
+
+    HeroForge's glowing paints are saturated (green glass, flames, eyes); the
+    neutral gray emissive paints (the hammer face among them) render as a
+    white blowout. They are dropped so only colored glow reaches the bloom.
+    """
+    rgb = tuple(color)[:3]
+    return max(rgb) - min(rgb) < 0.08 and max(rgb) < 0.85
+
+
 def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     if not mat.use_nodes:
         return False
@@ -369,6 +383,12 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR):
     feeds = {}
     for name in ('Base Color', 'Metallic', 'Roughness', 'Sheen Weight', 'Alpha', 'Emission Color', 'Emission Strength'):
         feeds[name] = socket_feed(tree, principled, name)
+    emission_color = feeds['Emission Color']
+    emission_strength = feeds['Emission Strength']
+    if (emission_color[0] is None and emission_strength[0] is None
+            and emission_color[1] is not None and emission_strength[1]
+            and neutral_emission(emission_color[1])):
+        feeds['Emission Strength'] = (None, 0.0)
 
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
     if existing:
@@ -526,7 +546,7 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.3, size=1.0, strength=0.8):
+def setup_bloom(threshold=0.3, size=7.0, strength=0.8):
     """Bloom pass matching HeroForge's post (renders only).
 
     HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
@@ -543,6 +563,12 @@ def setup_bloom(threshold=0.3, size=1.0, strength=0.8):
             output = tree.nodes.new('NodeGroupOutput')
         except RuntimeError:
             output = tree.nodes.new('CompositorNodeComposite')
+    # Blender 5.x composites a node group through its interface: a Group
+    # Output without an output socket in the interface is ignored and the
+    # bloom silently disappears from renders.
+    if output.type == 'GROUP_OUTPUT' and not any(
+            getattr(s, 'in_out', '') == 'OUTPUT' for s in tree.interface.items_tree):
+        tree.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
     if any(n.type == 'GLARE' for n in tree.nodes):
         return False
 
@@ -553,7 +579,7 @@ def setup_bloom(threshold=0.3, size=1.0, strength=0.8):
         glare.glare_type = 'FOG_GLOW'
         glare.quality = 'HIGH'
         glare.threshold = threshold
-        glare.size = 7
+        glare.size = int(round(size))
     except (AttributeError, TypeError):
         pass
     try:
