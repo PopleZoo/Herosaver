@@ -514,21 +514,51 @@ const offsetParts = (triangles, strength) => {
 // Atlas targets are only re-rendered when HeroForge marks them dirty - reading
 // them at export time can return a stale (white) emissive atlas. Force a bake
 // and let the render loop run a moment before the pixels are read.
+// Polls a few 64x64 tiles of a render target and returns true once they are
+// no longer uniformly white (the stale clear color).
+const targetHasData = target => {
+  try {
+    const renderer = window.CK.renderManager.renderer
+    const w = target.width
+    const h = target.height
+    const size = 64
+    const px = new Uint8Array(size * size * 4)
+    const spots = [[0, 0], [w - size, 0], [0, h - size], [w - size, h - size], [w / 2 - size / 2, h / 2 - size / 2]]
+    for (const [x, y] of spots) {
+      renderer.readRenderTargetPixels(target, x, y, size, size, px)
+      let min = 255
+      for (let i = 0; i < px.length; i += 4) {
+        const l = Math.max(px[i], px[i + 1], px[i + 2])
+        if (l < min) min = l
+      }
+      if (min < 250) return true
+    }
+  } catch (err) {
+    console.warn('[Herosaver] atlas probe failed:', err)
+    return true
+  }
+  return false
+}
+
 const refreshAtlases = async () => {
   const bake = getColorBake()
   const display = bake && (bake.display || (bake.atlasBaker && bake.atlasBaker.display))
+  const emissiveTarget = bake && bake.targetsRGBA && bake.targetsRGBA.emissive
   try {
-    if (display) {
-      if (display.requestRefresh) display.requestRefresh()
-      if (display.requestRefreshEmissive) display.requestRefreshEmissive()
-    }
+    // Only the emissive needs a forced rebake - it is the target that goes
+    // stale (the color atlas is kept current by the viewer). A full
+    // requestRefresh() rebakes 13 targets and takes far too long.
+    if (display && display.requestRefreshEmissive) display.requestRefreshEmissive()
   } catch (err) {
     console.warn('[Herosaver] atlas refresh failed:', err)
   }
-  // The bake runs over several frames - the emissive target needed ~1.5s in
-  // testing before it held real data instead of a stale white clear.
+  console.log('[Herosaver] waiting for the emissive bake')
   await new Promise(resolve => requestAnimationFrame(resolve))
-  await new Promise(resolve => setTimeout(resolve, 1500))
+  // Wait until the emissive target holds real data (or give up after 6s).
+  const deadline = Date.now() + 6000
+  while (emissiveTarget && emissiveTarget.texture && !targetHasData(emissiveTarget) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
   await new Promise(resolve => requestAnimationFrame(resolve))
 }
 
