@@ -1,14 +1,14 @@
 bl_info = {
-    'name': 'Arcane Paint (Herosaver)',
+    'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (2, 0, 0),
+    'version': (2, 1, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
-    'description': 'Arcane-style painterly shader and Kuwahara compositor pass for Herosaver GLB imports',
+    'description': 'Painterly shader and Kuwahara compositor pass for Herosaver GLB imports',
     'category': 'Material'
 }
 
-"""Arcane-style painterly treatment for Herosaver GLB imports.
+"""Painterly treatment for Herosaver GLB imports.
 
 Based on the workflow from Comfee Mug's "Arcane Male Body" tutorial:
   - hand-painted texture as the base
@@ -18,20 +18,20 @@ Based on the workflow from Comfee Mug's "Arcane Male Body" tutorial:
 
 Install (Blender 4.2+ / 5.x):
   Edit > Preferences > Add-ons > dropdown (top right) > Install from Disk...
-  pick this file, then enable "Arcane Paint (Herosaver)".
+  pick this file, then enable "Herosaver Plugin".
 
 Usage:
   1. Import a Herosaver GLB (File > Import > glTF).
   2. 3D viewport sidebar (N) > Herosaver tab:
-     - "Apply Arcane Paint" wraps every material in an editable
-       "Arcane Paint" node group and distorts the texture UVs with noise.
+     - "Apply Herosaver Paint" wraps every material in an editable
+       "Herosaver Paint" node group and distorts the texture UVs with noise.
      - "Setup Painterly Compositor" adds a Kuwahara + mix pass to the
        compositor (applies to renders, F12 - not the viewport preview).
 """
 
 import bpy
 
-GROUP_NAME = 'Arcane Paint'
+GROUP_NAME = 'Herosaver Paint'
 
 # Per-family tweaks keyed by words that appear in the material names exported
 # by Herosaver (material names are HeroForge paint names).
@@ -268,7 +268,7 @@ def apply_all():
     for mat in used_materials():
         if apply_to_material(mat, group):
             applied += 1
-    print(f'[Arcane Paint] applied to {applied} material(s)')
+    print(f'[Herosaver Plugin] applied to {applied} material(s)')
     return applied
 
 
@@ -322,26 +322,26 @@ def setup_compositor(mix=0.65, size=6):
 
     tree.links.new(mix_node.outputs['Color'], glare.inputs['Image'])
     tree.links.new(glare.outputs['Image'], output.inputs[0])
-    print(f'[Arcane Paint] compositor set up (Kuwahara size {size}, mix {mix}, glare)')
+    print(f'[Herosaver Plugin] compositor set up (Kuwahara size {size}, mix {mix}, glare)')
     return True
 
 
 # ─── Add-on registration ──────────────────────────────────────────────────
 
-class ARCANE_OT_apply_paint(bpy.types.Operator):
-    bl_idname = 'arcane.apply_paint'
-    bl_label = 'Apply Arcane Paint'
-    bl_description = 'Wrap every material in an Arcane-style painterly shader with noise-distorted UVs'
+class HEROSAVER_OT_apply_paint(bpy.types.Operator):
+    bl_idname = 'herosaver.apply_paint'
+    bl_label = 'Apply Herosaver Paint'
+    bl_description = 'Wrap every material in a painterly shader with noise-distorted UVs'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
         count = apply_all()
-        self.report({'INFO'}, f'Arcane Paint applied to {count} material(s)')
+        self.report({'INFO'}, f'Herosaver Paint applied to {count} material(s)')
         return {'FINISHED'}
 
 
-class ARCANE_OT_setup_compositor(bpy.types.Operator):
-    bl_idname = 'arcane.setup_compositor'
+class HEROSAVER_OT_setup_compositor(bpy.types.Operator):
+    bl_idname = 'herosaver.setup_compositor'
     bl_label = 'Setup Painterly Compositor'
     bl_description = 'Add a Kuwahara + mix pass to the compositor (applies to renders, not the viewport)'
     bl_options = {'REGISTER', 'UNDO'}
@@ -352,20 +352,20 @@ class ARCANE_OT_setup_compositor(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class ARCANE_PT_panel(bpy.types.Panel):
-    bl_label = 'Arcane Paint'
-    bl_idname = 'ARCANE_PT_panel'
+class HEROSAVER_PT_panel(bpy.types.Panel):
+    bl_label = 'Herosaver Plugin'
+    bl_idname = 'HEROSAVER_PT_panel'
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = 'Herosaver'
 
     def draw(self, context):
         layout = self.layout
-        layout.operator('arcane.apply_paint', text='Apply Arcane Paint')
-        layout.operator('arcane.setup_compositor', text='Setup Painterly Compositor')
+        layout.operator('herosaver.apply_paint', text='Apply Herosaver Paint')
+        layout.operator('herosaver.setup_compositor', text='Setup Painterly Compositor')
 
 
-CLASSES = (ARCANE_OT_apply_paint, ARCANE_OT_setup_compositor, ARCANE_PT_panel)
+CLASSES = (HEROSAVER_OT_apply_paint, HEROSAVER_OT_setup_compositor, HEROSAVER_PT_panel)
 
 
 def register():
