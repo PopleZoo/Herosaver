@@ -412,17 +412,30 @@ def show_material_preview():
     """Switch Solid-shaded 3D viewports to Material Preview.
 
     Shader nodes are not evaluated in Solid mode, so the look would otherwise
-    be invisible right after applying it.
+    be invisible right after applying it. Every window is scanned, not just
+    the active screen (Scripting workspace, floating windows, ...).
     """
+    screens = []
+    window_manager = getattr(bpy.context, 'window_manager', None)
+    if window_manager:
+        for window in window_manager.windows:
+            if window.screen and window.screen not in screens:
+                screens.append(window.screen)
     screen = getattr(bpy.context, 'screen', None)
-    if not screen:
-        return
-    for area in screen.areas:
-        if area.type != 'VIEW_3D':
-            continue
-        for space in area.spaces:
-            if space.type == 'VIEW_3D' and space.shading.type == 'SOLID':
-                space.shading.type = 'MATERIAL'
+    if screen and screen not in screens:
+        screens.append(screen)
+
+    changed = 0
+    for scr in screens:
+        for area in scr.areas:
+            if area.type != 'VIEW_3D':
+                continue
+            for space in area.spaces:
+                if space.type == 'VIEW_3D' and space.shading.type in ('SOLID', 'WIREFRAME'):
+                    space.shading.type = 'MATERIAL'
+                    changed += 1
+    if changed:
+        print(f'[Herosaver Plugin] switched {changed} viewport(s) to Material Preview')
 
 
 def apply_all():
