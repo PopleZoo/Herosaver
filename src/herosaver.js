@@ -795,6 +795,42 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
 
   const colorImage = canvas.toDataURL('image/png')
 
+  // Emissive glow mask (same atlas layout). It is often empty (cleared white),
+  // so it is only used when it actually contains non-uniform data - and
+  // near-white texels are treated as "no glow" in that case.
+  let emissiveImage = null
+  {
+    const bake = getColorBake()
+    const emissiveTarget = bake && bake.targetsRGBA && bake.targetsRGBA.emissive
+    if (emissiveTarget && emissiveTarget.texture) {
+      const emissive = readTargetToCanvas(emissiveTarget)
+      const emissiveCtx = emissive.getContext('2d')
+      const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
+      const data = image.data
+      let white = 0
+      let samples = 0
+      let min = 255
+      let max = 0
+      for (let i = 0; i < data.length; i += 4 * 97) {
+        const l = Math.max(data[i], data[i + 1], data[i + 2])
+        if (l < min) min = l
+        if (l > max) max = l
+        if (l > 250) white++
+        samples++
+      }
+      if (max - min > 16) {
+        // If the empty background is white, zero it so only the glow remains.
+        if (white / samples >= 0.3) {
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
+          }
+          emissiveCtx.putImageData(image, 0, 0)
+        }
+        emissiveImage = emissive.toDataURL('image/png')
+      }
+    }
+  }
+
   // Mean baked metalness per material: the physical atlas is the ground truth
   // for whether a paint really came out metal, so the metal response is only
   // pushed where it agrees. Without this, satin paints turn into chrome and
@@ -828,7 +864,9 @@ window.saveGlbByFamily = (subdivisions, offsetStrength = 0.1) => {
         roughness: isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5),
         clearcoat: pbr.clearcoat,
         sheenFactor: pbr.sheen,
-        emissive: pbr.emissive
+        // A real glow mask wins over the flat paint factor.
+        emissive: emissiveImage ? [1, 1, 1] : pbr.emissive,
+        emissiveMap: emissiveImage
       }
     })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)

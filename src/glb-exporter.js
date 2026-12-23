@@ -191,7 +191,10 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
       }
       extensionsUsed.add('KHR_materials_clearcoat')
     }
-    if (group.emissive && group.emissive.some(x => x > 0.001)) {
+    if (group.emissiveMap) {
+      material.emissiveTexture = { index: addTexture(group.emissiveMap) }
+      material.emissiveFactor = group.emissive || [1, 1, 1]
+    } else if (group.emissive && group.emissive.some(x => x > 0.001)) {
       material.emissiveFactor = group.emissive
       // Modulate by the albedo so only the bright parts glow - a flat factor
       // would light up the black texels of the same material too.
