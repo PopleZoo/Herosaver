@@ -895,12 +895,8 @@ window.saveTextures = () => {
     'colorAtlas',
     bake.targetsRGBA.color
   )
-
- /* Doesn't seem to produce emissive atlas even when character has glowing textures
-
- saveTarget(
+  saveTarget(
     'emissiveAtlas',
     bake.targetsRGBA.emissive
   )
-  */
 }
