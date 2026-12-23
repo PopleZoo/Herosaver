@@ -228,33 +228,56 @@ def apply_all():
 
 
 def setup_compositor(mix=0.65, size=6):
-    """Kuwahara + mix pass for the painterly finish (renders only)."""
+    """Kuwahara + mix + glare pass for the painterly finish (renders only).
+
+    Blender 5.x compositing lives in scene.compositing_node_group (a node
+    tree) with a NodeGroupOutput as the final output - the old
+    scene.node_tree / Composite node no longer exists.
+    """
     scene = bpy.context.scene
-    scene.use_nodes = True
-    tree = scene.node_tree
+    tree = scene.compositing_node_group
+    if tree is None:
+        tree = bpy.data.node_groups.new('Compositor', 'CompositorNodeTree')
+        scene.compositing_node_group = tree
 
     render_layers = next((n for n in tree.nodes if n.type == 'R_LAYERS'), None)
     if not render_layers:
         render_layers = tree.nodes.new('CompositorNodeRLayers')
-    composite = next((n for n in tree.nodes if n.type == 'COMPOSITE'), None)
-    if not composite:
-        composite = tree.nodes.new('CompositorNodeComposite')
+    output = next((n for n in tree.nodes if n.type == 'GROUP_OUTPUT'), None)
+    if not output:
+        output = tree.nodes.new('NodeGroupOutput')
     if any(n.type == 'KUWAHARA' for n in tree.nodes):
         return False
 
     kuwahara = tree.nodes.new('CompositorNodeKuwahara')
     kuwahara.location = (-200, 200)
-    kuwahara.size = size
+    try:
+        kuwahara.inputs['Size'].default_value = size
+    except (KeyError, TypeError, AttributeError):
+        pass
 
-    mix_node = tree.nodes.new('CompositorNodeMixRGB')
+    mix_node = tree.nodes.new('ShaderNodeMixRGB')
     mix_node.location = (100, 200)
-    mix_node.inputs['Fac'].default_value = mix
+    mix_node.inputs['Factor'].default_value = mix
 
     tree.links.new(render_layers.outputs['Image'], kuwahara.inputs['Image'])
-    tree.links.new(render_layers.outputs['Image'], mix_node.inputs[1])
-    tree.links.new(kuwahara.outputs['Image'], mix_node.inputs[2])
-    tree.links.new(mix_node.outputs[0], composite.inputs['Image'])
-    print(f'[Arcane Paint] compositor set up (Kuwahara size {size}, mix {mix})')
+    tree.links.new(render_layers.outputs['Image'], mix_node.inputs['Color1'])
+    tree.links.new(kuwahara.outputs['Image'], mix_node.inputs['Color2'])
+
+    # Bloom on top: glowing parts are only vivid with a glare pass.
+    glare = tree.nodes.new('CompositorNodeGlare')
+    glare.location = (300, 200)
+    try:
+        glare.inputs['Type'].default_value = 'Fog Glow'
+        glare.inputs['Quality'].default_value = 'High'
+        glare.inputs['Threshold'].default_value = 1.0
+        glare.inputs['Size'].default_value = 8
+    except (KeyError, TypeError, AttributeError, ValueError):
+        pass
+
+    tree.links.new(mix_node.outputs['Color'], glare.inputs['Image'])
+    tree.links.new(glare.outputs['Image'], output.inputs[0])
+    print(f'[Arcane Paint] compositor set up (Kuwahara size {size}, mix {mix}, glare)')
     return True
 
 
