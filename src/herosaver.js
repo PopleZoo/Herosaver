@@ -451,6 +451,103 @@ const compositePartDecals = (type, canvas, layout, additive = false) => {
     return [ox, oy, sx, sy]
   }
 
+// Drop HeroForge's wrapping cube at shell level. The cube triangles live
+// INSIDE a legit mesh (bodyUpper carries the cage in the same geometry),
+// so mesh-level dropping deletes the whole torso/neck shell — shells are
+// the connected components within each mesh (via welded vertex sharing).
+// A shell is dropped only when it sits above the largest volume gap AND
+// encloses the union bbox of everything kept.
+const dropCubeShells = directMeshes => {
+  const shells = []
+  for (const dm of directMeshes) {
+    const { positions, indices } = dm.baked
+    const triCount = Math.floor(indices.length / 3)
+    if (!triCount) continue
+    const vertTris = new Map()
+    for (let t = 0; t < triCount; t++) {
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[t * 3 + c]
+        let arr = vertTris.get(vi)
+        if (!arr) { arr = []; vertTris.set(vi, arr) }
+        arr.push(t)
+      }
+    }
+    const visited = new Uint8Array(triCount)
+    for (let s = 0; s < triCount; s++) {
+      if (visited[s]) continue
+      const stack = [s]
+      visited[s] = 1
+      const tris = []
+      const min = [Infinity, Infinity, Infinity]
+      const max = [-Infinity, -Infinity, -Infinity]
+      while (stack.length) {
+        const t = stack.pop()
+        tris.push(t)
+        for (let c = 0; c < 3; c++) {
+          const vi = indices[t * 3 + c]
+          const pp = vi * 3
+          for (let k = 0; k < 3; k++) {
+            if (positions[pp + k] < min[k]) min[k] = positions[pp + k]
+            if (positions[pp + k] > max[k]) max[k] = positions[pp + k]
+          }
+          for (const nb of vertTris.get(vi)) {
+            if (!visited[nb]) { visited[nb] = 1; stack.push(nb) }
+          }
+        }
+      }
+      shells.push({ dm, tris, min, max, volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2]) })
+    }
+  }
+
+  const byVolume = shells.filter(s => s.volume > 0).sort((a, b) => a.volume - b.volume)
+  let splitPos = -1
+  let maxRatio = 1
+  for (let k = 0; k < byVolume.length - 1; k++) {
+    const ratio = byVolume[k + 1].volume / byVolume[k].volume
+    if (ratio > maxRatio) { maxRatio = ratio; splitPos = k }
+  }
+  console.log(`[Herosaver] ${directMeshes.length} mesh(es), ${shells.length} shell(s), largest volume gap ${maxRatio.toExponential(1)}x`)
+
+  const dropped = new Set()
+  if (splitPos >= 0 && maxRatio > 1000) {
+    const candidates = byVolume.slice(splitPos + 1)
+    const keptShells = shells.filter(s => !candidates.includes(s))
+    const keptMin = [Infinity, Infinity, Infinity]
+    const keptMax = [-Infinity, -Infinity, -Infinity]
+    for (const s of keptShells) {
+      for (let k = 0; k < 3; k++) {
+        if (s.min[k] < keptMin[k]) keptMin[k] = s.min[k]
+        if (s.max[k] > keptMax[k]) keptMax[k] = s.max[k]
+      }
+    }
+    const enclosing = candidates.filter(c =>
+      c.min[0] <= keptMin[0] + 1e-3 && c.min[1] <= keptMin[1] + 1e-3 && c.min[2] <= keptMin[2] + 1e-3 &&
+      c.max[0] >= keptMax[0] - 1e-3 && c.max[1] >= keptMax[1] - 1e-3 && c.max[2] >= keptMax[2] - 1e-3)
+    if (enclosing.length && enclosing.length < keptShells.length) {
+      for (const s of enclosing) {
+        dropped.add(s)
+        console.log(`[Herosaver] dropped cube shell in mesh "${s.dm.name}" (${s.tris.length} tris, volume ${s.volume.toExponential(1)})`)
+      }
+    } else {
+      console.warn('[Herosaver] volume-gap shells do not enclose the kept figure - keeping everything (no cube dropped)')
+    }
+  } else {
+    console.warn('[Herosaver] no oversized enclosing shell found - nothing dropped as the cube')
+  }
+
+  if (dropped.size) {
+    const keptIdx = new Map()
+    for (const s of shells) {
+      if (dropped.has(s)) continue
+      let arr = keptIdx.get(s.dm)
+      if (!arr) { arr = []; keptIdx.set(s.dm, arr) }
+      const idx = s.dm.baked.indices
+      for (const t of s.tris) arr.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2])
+    }
+    for (const dm of directMeshes) dm.baked.indices = new Uint32Array(keptIdx.get(dm) || [])
+  }
+}
+
 // Shared atlas preparation for the GLB exporters: colour atlas with
 // decals + procedural eyes composited, physical, emissive (+decals)
 // and occlusion canvases. Returns null when no colour atlas exists.
@@ -739,55 +836,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     })
   })
 
-  // HeroForge encases the figure in a giant enclosing box. At mesh level it
-  // is identifiable exactly: drop every mesh above the largest volume gap
-  // when the jump is enormous (same ratio threshold as removeCubeTriangles
-  // used on shells).
-  const droppedMeshes = new Set()
-  {
-    const byVolume = directMeshes
-      .filter(m => m.volume > 0)
-      .sort((a, b) => a.volume - b.volume)
-    let splitPos = -1
-    let maxRatio = 1
-    for (let k = 0; k < byVolume.length - 1; k++) {
-      const ratio = byVolume[k + 1].volume / byVolume[k].volume
-      if (ratio > maxRatio) { maxRatio = ratio; splitPos = k }
-    }
-    console.log(`[Herosaver direct] ${directMeshes.length} mesh(es), largest volume gap ${maxRatio.toExponential(1)}x`)
-    if (splitPos >= 0 && maxRatio > 1000) {
-      const candidates = byVolume.slice(splitPos + 1)
-      const kept = directMeshes.filter(m => !candidates.includes(m))
-      const keptMin = [Infinity, Infinity, Infinity]
-      const keptMax = [-Infinity, -Infinity, -Infinity]
-      for (const m of kept) {
-        for (let k = 0; k < 3; k++) {
-          if (m.min[k] < keptMin[k]) keptMin[k] = m.min[k]
-          if (m.max[k] > keptMax[k]) keptMax[k] = m.max[k]
-        }
-      }
-      // Safety: the volume gap alone can also appear between small parts
-      // and the body on partial characters. Only drop meshes that actually
-      // enclose the kept figure, and never drop half or more of the model.
-      const enclosing = candidates.filter(c =>
-        c.min[0] <= keptMin[0] + 1e-3 && c.min[1] <= keptMin[1] + 1e-3 && c.min[2] <= keptMin[2] + 1e-3 &&
-        c.max[0] >= keptMax[0] - 1e-3 && c.max[1] >= keptMax[1] - 1e-3 && c.max[2] >= keptMax[2] - 1e-3)
-      if (enclosing.length && enclosing.length < kept.length) {
-        for (const m of enclosing) {
-          droppedMeshes.add(m)
-          console.log(`[Herosaver direct] dropped enclosing mesh "${m.name}" (volume ${m.volume.toExponential(1)}) as the wrapping cube`)
-        }
-        const notEnclosing = candidates.filter(c => !enclosing.includes(c))
-        if (notEnclosing.length) {
-          console.warn(`[Herosaver direct] kept ${notEnclosing.length} mesh(es) above the volume gap because they do not enclose the figure: ${notEnclosing.map(m => m.name).join(', ')}`)
-        }
-      } else {
-        console.warn('[Herosaver direct] volume-gap candidates do not enclose the kept figure - keeping everything (no cube dropped)')
-      }
-    } else {
-      console.warn('[Herosaver direct] no oversized enclosing mesh found - nothing dropped as the cube')
-    }
-  }
+  dropCubeShells(directMeshes)
 
   // --- Atlas crop helpers ---------------------------------------------------
   // Crops are cached per (source, rect): many parts share rects (empty
@@ -934,7 +983,8 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   // rect is all black). Returns a PNG data URL for the first non-atlas,
   // non-eye texture uniform, or null. Called only when the atlas crop is
   // missing/all-black, and logs what the shader actually samples.
-  const atlasTexUuids = new Set([colorTarget.texture?.uuid, physicalTarget?.texture?.uuid, bake?.targetsRGBA?.emissive?.texture?.uuid].filter(Boolean))
+  const bakeForUuids = getColorBake()
+  const atlasTexUuids = new Set([bakeForUuids?.targetsRGBA?.color?.texture?.uuid, bakeForUuids?.targetsRGBA?.physical?.texture?.uuid, bakeForUuids?.targetsRGBA?.emissive?.texture?.uuid].filter(Boolean))
   const altTextureDataUrl = mesh => {
     const uniforms = mesh?.material?.uniforms
     if (!uniforms) return null
@@ -1022,7 +1072,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
 
   const meshDatas = []
   for (const dm of directMeshes) {
-    if (droppedMeshes.has(dm)) continue
+    if (!dm.baked.indices.length) continue
     const stats = meshStats(dm)
     const meanMetal = stats ? stats.meanMetal : 0
     const isMetalResponse = meanMetal >= 0.4
@@ -1247,46 +1297,11 @@ window.saveGlbExact = async () => {
     })
   })
 
-  // Drop only enclosing cube-shell meshes above the volume gap (same guard
-  // as the direct exporter: never drop non-enclosing or most of the model).
-  const droppedMeshes = new Set()
-  {
-    const byVolume = directMeshes.filter(m => m.volume > 0).sort((a, b) => a.volume - b.volume)
-    let splitPos = -1
-    let maxRatio = 1
-    for (let k = 0; k < byVolume.length - 1; k++) {
-      const ratio = byVolume[k + 1].volume / byVolume[k].volume
-      if (ratio > maxRatio) { maxRatio = ratio; splitPos = k }
-    }
-    console.log(`[Herosaver exact] ${directMeshes.length} mesh(es), largest volume gap ${maxRatio.toExponential(1)}x`)
-    if (splitPos >= 0 && maxRatio > 1000) {
-      const candidates = byVolume.slice(splitPos + 1)
-      const kept = directMeshes.filter(m => !candidates.includes(m))
-      const keptMin = [Infinity, Infinity, Infinity]
-      const keptMax = [-Infinity, -Infinity, -Infinity]
-      for (const m of kept) {
-        for (let k = 0; k < 3; k++) {
-          if (m.min[k] < keptMin[k]) keptMin[k] = m.min[k]
-          if (m.max[k] > keptMax[k]) keptMax[k] = m.max[k]
-        }
-      }
-      const enclosing = candidates.filter(c =>
-        c.min[0] <= keptMin[0] + 1e-3 && c.min[1] <= keptMin[1] + 1e-3 && c.min[2] <= keptMin[2] + 1e-3 &&
-        c.max[0] >= keptMax[0] - 1e-3 && c.max[1] >= keptMax[1] - 1e-3 && c.max[2] >= keptMax[2] - 1e-3)
-      if (enclosing.length && enclosing.length < kept.length) {
-        for (const m of enclosing) {
-          droppedMeshes.add(m)
-          console.log(`[Herosaver exact] dropped enclosing mesh "${m.name}" as the wrapping cube`)
-        }
-      } else {
-        console.warn('[Herosaver exact] volume-gap candidates do not enclose the kept figure - keeping everything')
-      }
-    }
-  }
+  dropCubeShells(directMeshes)
 
   const meshDatas = []
   for (const dm of directMeshes) {
-    if (droppedMeshes.has(dm)) continue
+    if (!dm.baked.indices.length) continue
     const entries = meshPaintIds(dm.name).map(paintEntry)
     const pbr = entries[0] || null
     if (dm.baked.uvs && !dm.rect) {
