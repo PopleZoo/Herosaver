@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file.
 ### Changed
 - "Save GLB (materials)" is now a direct exporter (`_direct.glb`): one primitive per HeroForge mesh with its original index buffer/topology, authored normals and UVs (skin/morph baking preserves both), and per-part materials with cropped atlas textures instead of the previous triangle-soup export (which subdivided geometry, expanded to soup, recomputed normals, remapped UVs into atlas rects and matched paints per triangle). Subdivision/offset arguments are ignored for GLB; the STL export is unchanged.
 
+- Direct GLB fidelity pass: meshes spanning multiple paints (e.g. glass pane + metal frame) now split into per-paint primitives by colour-matched triangles; cube-shell drop requires enclosing the figure; atlas rects are validated (flat-colour fallback instead of whole-atlas squeeze), UVs get a half-texel inset with clamp sampling, emissive strength is 0.6 when an emissive map is present (2.5 scalar-only), occlusion ships R only, and all-black colour crops (base disc) fall back to a non-atlas shader texture uniform when one exists.
+
 ### Added
 - `herosaver-documenter.user.js`: a standalone debug userscript that walks the
   HeroForge object graph (CK, HF, scene or window) and downloads it as JSON, so

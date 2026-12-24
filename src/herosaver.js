@@ -922,18 +922,26 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const uniforms = mesh?.material?.uniforms
     if (!uniforms) return null
     const found = []
-    let fallback = null
+    const candidates = []
     for (const [uname, entry] of Object.entries(uniforms)) {
       const tex = entry && entry.value
       if (!tex || !tex.isTexture) continue
       const img = tex.image
       found.push(`${uname}(${img ? img.width + 'x' + img.height : 'no-image'})`)
-      if (/iris|sclera/i.test(uname)) continue
+      // Never a colour map: eye textures (baked into the atlas already),
+      // normal/occlusion/roughness-style maps (using a normal map as albedo
+      // is how the base disc turned lavender-blue), and the bake atlases.
+      if (/iris|sclera|normal|occlusion|rough|metal|\bao\b|specular|height|displacement/i.test(uname)) continue
       if (atlasTexUuids.has(tex.uuid)) continue
-      if (!fallback) fallback = tex
+      candidates.push({ uname, tex })
     }
-    if (!fallback) return null
-    console.log(`[Herosaver] mesh "${mesh.name}" texture uniforms: ${found.join(', ')} — using "${Object.keys(uniforms).find(k => uniforms[k]?.value === fallback)}" as base texture`)
+    const preferred = candidates.find(c => /map|color|colour|diffuse|albedo|stage|pattern|base/i.test(c.uname)) || candidates[0]
+    const fallback = preferred?.tex
+    if (!fallback) {
+      if (found.length) console.log(`[Herosaver] mesh "${mesh.name}" texture uniforms: ${found.join(', ')} — no colour-map candidate`)
+      return null
+    }
+    console.log(`[Herosaver] mesh "${mesh.name}" texture uniforms: ${found.join(', ')} — using "${preferred.uname}" as base texture`)
     try {
       const imageData = textureToImageData(fallback)
       if (!imageData) return null
@@ -948,6 +956,53 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
   }
 
+  // Split a mesh's triangles by dominant paint (colour-matched per
+  // triangle against paint stops, as the old soup exporter did). HeroForge
+  // meshes span multiple paints (e.g. the hammer head is glass pane + metal
+  // frame in one mesh): one material for the whole mesh forces a single
+  // alpha/emissive/sheen choice and breaks the pane. Returns null when
+  // there is only one paint region or no usable stops.
+  const splitByPaint = (dm, entries) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.some(e => e.stops && e.stops.length)) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const stopsN = entries.map(e => (e.stops || []).map(norm))
+    const byEntry = new Map()
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      const colN = norm([colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255])
+      let best = null
+      let bestD = Infinity
+      entries.forEach((e, ei) => {
+        for (const sn of stopsN[ei]) {
+          const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
+          if (d < bestD) { bestD = d; best = e }
+        }
+      })
+      const entry = best || entries[0]
+      let arr = byEntry.get(entry)
+      if (!arr) { arr = []; byEntry.set(entry, arr) }
+      arr.push(indices[i], indices[i + 1], indices[i + 2])
+    }
+    if (byEntry.size <= 1) return null
+    return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+  }
+
   const meshDatas = []
   for (const dm of directMeshes) {
     if (droppedMeshes.has(dm)) continue
@@ -955,23 +1010,14 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const meanMetal = stats ? stats.meanMetal : 0
     const isMetalResponse = meanMetal >= 0.4
 
-    let primary = null
     // Eyeballs only (eyeL/eyeR/eye names) — /^eye/ also caught eyebrows,
     // which are hair, not eyes. Surface name is 'eye' (the plugin's key).
     const isEye = dm.name === 'eyeL' || dm.name === 'eyeR' || /^eyes?$/i.test(dm.name)
-    if (isEye) {
+    const isTeeth = /teeth/i.test(dm.name)
+    const eyeEntry = () => {
       const fp = familyPbr('eyes')
-      primary = { name: 'eyes', surface: 'eye', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
-    } else if (/teeth/i.test(dm.name)) primary = familyEntry('teeth')
-    else {
-      const entries = meshPaintIds(dm.name).map(paintEntry)
-      primary = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
+      return { name: 'eyes', surface: 'eye', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
     }
-    if (!primary) {
-      const family = meanMetal >= 0.6 ? 'metal' : (stats && stats.meanRough >= 0.75 ? 'cloth' : 'plastic')
-      primary = familyEntry(family)
-    }
-    const pbr = primary
 
     const hasUv = !!dm.baked.uvs
     if (hasUv && !dm.rect) {
@@ -993,7 +1039,6 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
     const emissiveMap = emissiveEl && !canvasIsBlack(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
-    const hasEmissive = !!(emissiveMap || pbr.emissive)
 
     // Half-texel UV inset + clamp for cropped textures: HeroForge UVs can
     // overshoot 0..1 slightly, and mip filtering at the crop edge would
@@ -1012,54 +1057,83 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       }
     }
 
-    // Fallback flat colour (linearised paint stop) for meshes without a
-    // usable colour texture.
-    let flatColor = null
-    if (!baseUrl && pbr.stops && pbr.stops.length) {
-      const mid = pbr.stops[Math.min(1, pbr.stops.length - 1)]
-      const srgbToLinear = c => {
-        c = Math.min(1, Math.max(0, c))
-        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+    // Paint regions: eyes/teeth are single-material; other meshes split by
+    // colour-matched paint when they span multiple paints.
+    let regions = null
+    let entries = []
+    if (!isEye && !isTeeth) {
+      entries = meshPaintIds(dm.name).map(paintEntry)
+      if (entries.length > 1) regions = splitByPaint(dm, entries)
+    }
+    if (!regions) {
+      let primary = null
+      if (isEye) primary = eyeEntry()
+      else if (isTeeth) primary = familyEntry('teeth')
+      else primary = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
+      if (!primary) {
+        const family = meanMetal >= 0.6 ? 'metal' : (stats && stats.meanRough >= 0.75 ? 'cloth' : 'plastic')
+        primary = familyEntry(family)
       }
-      flatColor = mid.map(srgbToLinear)
+      regions = [{ entry: primary, indices: dm.baked.indices }]
     }
 
-    meshDatas.push({
-      name: dm.name || pbr.name || 'part',
-      positions: dm.baked.positions,
-      normals: dm.baked.normals,
-      uvs: exportUvs,
-      indices: dm.baked.indices,
-      material: {
-        name: dm.name || pbr.name || 'part',
-        image: baseUrl || undefined,
-        color: flatColor || undefined,
-        metallicRoughness: physicalUrl || undefined,
-        metallic: physicalUrl ? 1 : (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)),
-        roughness: physicalUrl ? 1 : (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)),
-        clearcoat: pbr.clearcoat,
-        sheenFactor: pbr.sheen,
-        alpha: pbr.alpha,
-        occlusion: occlusionUrl || undefined,
-        // Consumed by the Blender add-on (glTF extras become material
-        // custom properties on import): surface family, alpha, glow
-        // strength, source mesh name and atlas rect.
-        extras: {
-          hfSurface: pbr.surface || undefined,
-          hfAlpha: pbr.alpha !== undefined && pbr.alpha < 0.999 ? +pbr.alpha.toFixed(3) : undefined,
-          hfEmissiveStrength: hasEmissive ? 2.5 : undefined,
-          hfMeshName: dm.name || undefined,
-          hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
-        },
-        // The emissive atlas may be a white glow mask, tinted by the paint's
-        // emissive colour - HeroForge multiplies mask by range too.
-        emissive: emissiveMap ? (pbr.emissive && pbr.emissive.some(value => value > 0.001) ? pbr.emissive : [1, 1, 1]) : pbr.emissive,
-        emissiveMap: emissiveMap || undefined,
-        // Single glow boost via KHR emissive strength; the Blender add-on
-        // normalizes on top of this (see hfEmissiveStrength).
-        emissiveStrength: hasEmissive ? 2.5 : undefined
+    for (const region of regions) {
+      const pbr = region.entry
+      const hasEmissive = !!(emissiveMap || pbr.emissive)
+      // Emissive map texels already carry colour/intensity: keep the KHR
+      // strength low there (2.5 blew pale masks to white slabs). Scalar-only
+      // emissive keeps the stronger boost. hfEmissiveStrength mirrors the
+      // actual KHR value so the plugin's normalization stays correct.
+      const emissiveStrengthVal = emissiveMap ? 0.6 : (hasEmissive ? 2.5 : undefined)
+
+      // Fallback flat colour (linearised paint stop) when there is no
+      // usable colour texture.
+      let flatColor = null
+      if (!baseUrl && pbr.stops && pbr.stops.length) {
+        const mid = pbr.stops[Math.min(1, pbr.stops.length - 1)]
+        const srgbToLinear = c => {
+          c = Math.min(1, Math.max(0, c))
+          return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        flatColor = mid.map(srgbToLinear)
       }
-    })
+
+      meshDatas.push({
+        name: dm.name || pbr.name || 'part',
+        positions: dm.baked.positions,
+        normals: dm.baked.normals,
+        uvs: exportUvs,
+        indices: region.indices,
+        material: {
+          name: dm.name || pbr.name || 'part',
+          image: baseUrl || undefined,
+          color: flatColor || undefined,
+          metallicRoughness: physicalUrl || undefined,
+          metallic: physicalUrl ? 1 : (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)),
+          roughness: physicalUrl ? 1 : (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)),
+          clearcoat: pbr.clearcoat,
+          sheenFactor: pbr.sheen,
+          alpha: pbr.alpha,
+          occlusion: occlusionUrl || undefined,
+          // Consumed by the Blender add-on (glTF extras become material
+          // custom properties on import): surface family, alpha, glow
+          // strength, source mesh name, paint name and atlas rect.
+          extras: {
+            hfSurface: pbr.surface || undefined,
+            hfAlpha: pbr.alpha !== undefined && pbr.alpha < 0.999 ? +pbr.alpha.toFixed(3) : undefined,
+            hfEmissiveStrength: emissiveStrengthVal,
+            hfMeshName: dm.name || undefined,
+            hfPaintName: pbr.name || undefined,
+            hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
+          },
+          // The emissive atlas may be a white glow mask, tinted by the paint's
+          // emissive colour - HeroForge multiplies mask by range too.
+          emissive: emissiveMap ? (pbr.emissive && pbr.emissive.some(value => value > 0.001) ? pbr.emissive : [1, 1, 1]) : pbr.emissive,
+          emissiveMap: emissiveMap || undefined,
+          emissiveStrength: emissiveStrengthVal
+        }
+      })
+    }
   }
 
   console.log(`[Herosaver] direct GLB: ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
