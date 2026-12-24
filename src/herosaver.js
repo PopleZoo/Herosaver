@@ -813,19 +813,6 @@ const prepareAtlases = async () => {
     pw = physicalCanvas.width
     ph = physicalCanvas.height
     physicalPixels = physicalCanvas.getContext('2d').getImageData(0, 0, pw, ph).data
-    // Degenerate check: if the physical target is effectively constant
-    // (R~255, G~0 everywhere — not a usable metal/rough map in this
-    // packing), drop it so paint scalar PBR drives materials instead of a
-    // constant rough=1/metal=0 wash.
-    let sr = 0; let sg = 0; let sn = 0
-    for (let i = 0; i < physicalPixels.length; i += 4 * 251) {
-      sr += physicalPixels[i]; sg += physicalPixels[i + 1]; sn++
-    }
-    if (sn && sr / sn > 240 && sg / sn < 16) {
-      console.warn(`[Herosaver] physical atlas looks degenerate (mean R=${(sr / sn).toFixed(1)}, G=${(sg / sn).toFixed(1)}) - falling back to paint scalar PBR`)
-      physicalCanvas = null
-      physicalPixels = null
-    }
   }
 
   // Emissive atlas + emissive decal overlay (the corruption glow). Near-white
@@ -1053,7 +1040,8 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   const mirroredPose = !!character.data.mirroredPose
   const atlases = await prepareAtlases()
   if (!atlases) return
-  const { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  const { canvas, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  let { physicalCanvas, physicalPixels } = atlases
   const rects = atlasLayout.rects || {}
 
   const { paintDef, surfaceNameOf, meshPaintIds, paintEntry } = makePaintHelpers()
@@ -1141,6 +1129,26 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       n++
     }
     return n ? { meanMetal: metal / n / 255, meanRough: rough / n / 255 } : null
+  }
+
+  // Face-sampled degenerate-physical check (whole-atlas means are diluted
+  // by padding): if every mesh samples rough~1/metal~0, the physical
+  // target is not a usable metal/rough map in this packing — drop it and
+  // let paint scalars drive PBR instead of a constant matte wash.
+  if (physicalPixels) {
+    let checked = 0
+    let degenerate = 0
+    for (const dm of directMeshes) {
+      const s = meshStats(dm)
+      if (!s) continue
+      checked++
+      if (s.meanRough > 0.97 && s.meanMetal < 0.03) degenerate++
+    }
+    if (checked && degenerate === checked) {
+      console.warn(`[Herosaver] physical atlas is degenerate at face UVs (${checked}/${checked} meshes rough~1/metal~0) - falling back to paint scalar PBR`)
+      physicalCanvas = null
+      physicalPixels = null
+    }
   }
 
   // --- Per-mesh materials + assembly ----------------------------------------
@@ -1398,7 +1406,7 @@ window.saveGlbExact = async () => {
   const mirroredPose = !!character.data.mirroredPose
   const atlases = await prepareAtlases()
   if (!atlases) return
-  const { canvas, physicalCanvas, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  const { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
 
@@ -1471,6 +1479,33 @@ window.saveGlbExact = async () => {
   })
 
   dropCubeShells(directMeshes)
+
+  // Face-sampled degenerate-physical check (see direct exporter): if the
+  // physical atlas is constant rough~1/metal~0 at actual face UVs, drop
+  // the texture and let paint scalars drive PBR.
+  if (physicalPixels && physicalUrl) {
+    let sr = 0; let sg = 0; let sn = 0
+    for (const dm of directMeshes) {
+      if (!dm.baked.uvs || !dm.rect) continue
+      const { uvs, indices } = dm.baked
+      const rect = dm.rect
+      const step = Math.max(3, Math.floor(indices.length / 600) * 3)
+      for (let i = 0; i + 2 < indices.length && sn < 200000; i += step) {
+        let u = 0; let v = 0
+        for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
+        const au = rect[0] + (u / 3) * rect[2]
+        const av = rect[1] + (v / 3) * rect[3]
+        const x = Math.min(pw - 1, Math.max(0, Math.floor(au * pw)))
+        const y = Math.min(ph - 1, Math.max(0, Math.floor(av * ph)))
+        const o = (y * pw + x) * 4
+        sr += physicalPixels[o]; sg += physicalPixels[o + 1]; sn++
+      }
+    }
+    if (sn && sr / sn > 248 && sg / sn < 8) {
+      console.warn(`[Herosaver exact] physical atlas is degenerate at face UVs (mean R=${(sr / sn).toFixed(1)}, G=${(sg / sn).toFixed(1)}) - using paint scalar PBR`)
+      physicalUrl = null
+    }
+  }
 
   const meshDatas = []
   for (const dm of directMeshes) {
