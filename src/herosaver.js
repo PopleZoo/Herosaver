@@ -207,6 +207,32 @@ const readTargetToCanvas = target => {
   return canvas
 }
 
+// Like readTargetToCanvas but forces alpha opaque BEFORE putImageData.
+// Canvas2D backing stores are premultiplied: texels with alpha~0 (the
+// emissive/physical bake targets have alpha=0 on most of the atlas) lose
+// their RGB entirely on a canvas round-trip — verified via bridge probe
+// (emissive via canvas reads back all-zero). Forcing alpha=255 preserves
+// the data channels exactly. Use for physical/emissive/occlusion targets.
+const readTargetToCanvasOpaque = target => {
+  const renderer = window.CK.renderManager.renderer
+  const w = target.width
+  const h = target.height
+
+  const pixels = new Uint8Array(w * h * 4)
+  renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels)
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
+
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+
+  const ctx = canvas.getContext('2d')
+  const data = ctx.createImageData(w, h)
+  data.data.set(pixels)
+  ctx.putImageData(data, 0, 0)
+  return canvas
+}
+
 const saveCanvasPNG = (canvas, name) => {
   canvas.toBlob(blob => {
     if (blob) saveAs(blob, name)
@@ -828,7 +854,7 @@ const emissiveCropUsable = el => {
       const bakeNow = getColorBake()
       if (bakeNow && bakeNow.targetsRGBA) {
         for (const t of Object.values(bakeNow.targetsRGBA)) {
-          if (t && t.texture === fallback) return readTargetToCanvas(t).toDataURL('image/png')
+          if (t && t.texture === fallback) return readTargetToCanvasOpaque(t).toDataURL('image/png')
         }
       }
       const imageData = textureToImageData(fallback)
@@ -901,7 +927,7 @@ const prepareAtlases = async () => {
   let pw = 0
   let ph = 0
   if (physicalTarget && physicalTarget.texture) {
-    physicalCanvas = readTargetToCanvas(physicalTarget)
+    physicalCanvas = readTargetToCanvasOpaque(physicalTarget)
     pw = physicalCanvas.width
     ph = physicalCanvas.height
     physicalPixels = physicalCanvas.getContext('2d').getImageData(0, 0, pw, ph).data
@@ -915,7 +941,7 @@ const prepareAtlases = async () => {
     const emissiveTarget = bake && bake.targetsRGBA && bake.targetsRGBA.emissive
     if (emissiveTarget && emissiveTarget.texture) {
       try {
-        const emissive = readTargetToCanvas(emissiveTarget)
+        const emissive = readTargetToCanvasOpaque(emissiveTarget)
         const emissiveCtx = emissive.getContext('2d')
         const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
         const data = image.data
@@ -964,7 +990,7 @@ const prepareAtlases = async () => {
     const target = display && display.occlusion && display.occlusion.finalTarget
     if (target && target.texture && target.width) {
       try {
-        const occ = readTargetToCanvas(target)
+        const occ = readTargetToCanvasOpaque(target)
         const ctx = occ.getContext('2d')
         const image = ctx.getImageData(0, 0, occ.width, occ.height)
         const data = image.data
@@ -1718,10 +1744,10 @@ window.saveTextures = async () => {
   await refreshAtlases()
   const seen = new Set()
 
-  const saveTarget = (name, target) => {
+  const saveTarget = (name, target, opaque = false) => {
     if (!target || !target.texture || seen.has(target.texture.uuid)) return
     seen.add(target.texture.uuid)
-    const canvas = readTargetToCanvas(target)
+    const canvas = opaque ? readTargetToCanvasOpaque(target) : readTargetToCanvas(target)
     // Match the exported look: the eye iris/sclera is generated, not stored.
     if (name === 'colorAtlas') bakeEyes(canvas)
     saveCanvasPNG(canvas, `${getName()}_${name}.png`)
@@ -1736,13 +1762,15 @@ window.saveTextures = async () => {
   )
   saveTarget(
     'emissiveAtlas',
-    bake.targetsRGBA.emissive
+    bake.targetsRGBA.emissive,
+    true
   )
   // Physical atlas (R = roughness, G = metalness in HeroForge packing) —
   // dumped so the repack assumption can be verified against known parts.
   saveTarget(
     'physicalAtlas',
-    bake.targetsRGBA.physical
+    bake.targetsRGBA.physical,
+    true
   )
 
   // AO pass target (R = ambient AO, G = sun occlusion) - inspect it when the
@@ -1750,6 +1778,6 @@ window.saveTextures = async () => {
   const display = bake.display || (bake.atlasBaker && bake.atlasBaker.display)
   const occlusionTarget = display && display.occlusion && display.occlusion.finalTarget
   if (occlusionTarget && occlusionTarget.texture && occlusionTarget.width) {
-    saveTarget('occlusionAtlas', occlusionTarget)
+    saveTarget('occlusionAtlas', occlusionTarget, true)
   }
 }
