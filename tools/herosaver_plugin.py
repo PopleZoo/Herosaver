@@ -92,6 +92,12 @@ SPILL_STRENGTH = 0.08
 # Glass paints (see paint_alpha): the alpha channel of the color atlas is the
 # physical transparency of the paint. Below this mean alpha a paint is glass.
 GLASS_PAINT_ALPHA = 0.5
+# Opaque families never become glass from atlas alpha alone: their atlas
+# alpha includes empty rect padding, and misclassifying e.g. a cloth collar
+# as glass tints it green and makes it translucent (the "missing neck" bug
+# on direct imports). Metal stays eligible (the hammer plate is tagged
+# metal but painted with a glass alpha mask).
+OPAQUE_SURFACES = {'cloth', 'leather', 'skin', 'hair', 'fur', 'bone', 'teeth', 'eye', 'eyes', 'wood', 'stone', 'paper'}
 # Glass look: opacity floor for a glass paint and the tint its white texture
 # picks up (HeroForge renders glass as pale green).
 GLASS_ALPHA = 0.6
@@ -110,6 +116,7 @@ SURFACE_SPEC = {
     'gem': 1.0,
     'glass': 1.0,
     'eye': 0.4,
+    'eyes': 0.4,
     'teeth': 0.15,
     'bone': 0.1,
     'skin': 0.04,
@@ -717,9 +724,11 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
 
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
 
-    # Glass: the paint's own alpha decides. The hammer's plate is tagged
-    # 'metal' by the exporter but painted with a glass alpha mask.
-    glass_amount = 1.0 if paint_alpha(mat) < GLASS_PAINT_ALPHA else 0.0
+    # Glass: the paint's own alpha decides (except opaque families, see
+    # OPAQUE_SURFACES). The hammer's plate is tagged 'metal' by the exporter
+    # but painted with a glass alpha mask, and metal stays eligible.
+    glass_amount = 1.0 if (paint_alpha(mat) < GLASS_PAINT_ALPHA
+                           and surface_of(mat) not in OPAQUE_SURFACES) else 0.0
     transparent = glass_amount > 0 or surface_of(mat) in ('glass', 'gem', 'flame')
 
     if existing:

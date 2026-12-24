@@ -169,7 +169,11 @@ class GlbBuilder {
       accessors: this.accessors
     }
     if (this.texturesJson.length) {
-      json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }]
+      // ClampToEdge: direct-export textures are standalone per-part crops
+      // whose UVs sit in 0..1 (edge texels must clamp, not wrap). The soup
+      // path already insets/clamps UVs into the atlas, so clamp is safe
+      // there too and prevents wrap into neighbouring atlas rects.
+      json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10496, wrapT: 10496 }]
       json.textures = this.texturesJson
       json.images = this.imagesJson
     }

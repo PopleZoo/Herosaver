@@ -502,18 +502,13 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
         const emissiveCtx = emissive.getContext('2d')
         const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
         const data = image.data
-        let white = 0
-        let samples = 0
+        // White is HeroForge's empty emissive background: clear it always,
+        // not only when the atlas is mostly white (a densely filled atlas
+        // would otherwise glow white*factor over every part's background).
         for (let i = 0; i < data.length; i += 4) {
-          if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) white++
-          samples++
+          if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
         }
-        if (samples && white / samples >= 0.3) {
-          for (let i = 0; i < data.length; i += 4) {
-            if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
-          }
-          emissiveCtx.putImageData(image, 0, 0)
-        }
+        emissiveCtx.putImageData(image, 0, 0)
         emissiveBaseCanvas = emissive
       } catch (err) {
         console.warn('[Herosaver] emissive atlas not readable:', err)
@@ -526,7 +521,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const decalCtx = decalEmissive.getContext('2d')
     decalCtx.fillStyle = 'black'
     decalCtx.fillRect(0, 0, decalEmissive.width, decalEmissive.height)
-    if (emissiveBaseCanvas) decalCtx.drawImage(emissiveBaseCanvas, 0, 0)
+    if (emissiveBaseCanvas) decalCtx.drawImage(emissiveBaseCanvas, 0, 0, decalEmissive.width, decalEmissive.height)
     const emissiveDecals = compositePartDecals('emissive', decalEmissive, atlasLayout, true)
     console.log(`[Herosaver] composited emissive decals for ${emissiveDecals.parts} part(s)`)
     if (emissiveDecals.changedPixels || emissiveBaseCanvas) {
@@ -534,8 +529,9 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
   }
 
-  // Ambient-occlusion atlas (same packing handling as before: glTF reads R,
-  // so of R/G the channel with more contrast is moved into R).
+  // Ambient-occlusion atlas. Packing: R = ambient AO, G = sun occlusion.
+  // glTF reads only R, so ship R as-is (the old contrast heuristic moved
+  // directional sun occlusion into R, which darkens wrongly as AO).
   let occlusionCanvas = null
   {
     const display = bake && (bake.display || (bake.atlasBaker && bake.atlasBaker.display))
@@ -546,20 +542,15 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
         const ctx = occ.getContext('2d')
         const image = ctx.getImageData(0, 0, occ.width, occ.height)
         const data = image.data
-        const range = [0, 1].map(ch => {
-          let min = 255
-          let max = 0
-          for (let i = ch; i < data.length; i += 4 * 97) {
-            const v = data[i]
-            if (v < min) min = v
-            if (v > max) max = v
-          }
-          return max - min
-        })
-        const channel = range[1] > range[0] ? 1 : 0
-        if (range[channel] > 16) {
+        let min = 255
+        let max = 0
+        for (let i = 0; i < data.length; i += 4 * 97) {
+          const v = data[i]
+          if (v < min) min = v
+          if (v > max) max = v
+        }
+        if (max - min > 2) {
           for (let i = 0; i < data.length; i += 4) {
-            data[i] = data[i + channel]
             data[i + 1] = 255
             data[i + 2] = 255
             data[i + 3] = 255
@@ -686,6 +677,18 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   }
 
   // --- Direct geometry collection -----------------------------------------
+  // A usable atlas rect is finite, positive-sized and inside [0,1]^2. A
+  // stale/default uniform (e.g. [0,0,1,1]) or an out-of-range rect must not
+  // silently crop the wrong atlas region, so it is treated as missing.
+  const validRect = r => {
+    if (!r || r.length < 4) return null
+    const [ox, oy, sx, sy] = r
+    if (![ox, oy, sx, sy].every(Number.isFinite)) return null
+    if (!(sx > 0) || !(sy > 0)) return null
+    if (ox < -1e-4 || oy < -1e-4 || ox + sx > 1 + 1e-3 || oy + sy > 1 + 1e-3) return null
+    return [ox, oy, sx, sy]
+  }
+
   character.updateMatrixWorld(true)
   const directMeshes = []
   character.traverse(mesh => {
@@ -709,9 +712,12 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       }
     }
     directMeshes.push({
-      name: mesh.name || '',
+      name: mesh.name || ('mesh_' + directMeshes.length),
+      mesh,
       baked,
-      rect: getMeshRect(mesh, rects),
+      rect: validRect(getMeshRect(mesh, rects)),
+      min,
+      max,
       volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2])
     })
   })
@@ -733,9 +739,33 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
     console.log(`[Herosaver direct] ${directMeshes.length} mesh(es), largest volume gap ${maxRatio.toExponential(1)}x`)
     if (splitPos >= 0 && maxRatio > 1000) {
-      for (let k = splitPos + 1; k < byVolume.length; k++) {
-        droppedMeshes.add(byVolume[k])
-        console.log(`[Herosaver direct] dropped enclosing mesh "${byVolume[k].name}" (volume ${byVolume[k].volume.toExponential(1)}) as the wrapping cube`)
+      const candidates = byVolume.slice(splitPos + 1)
+      const kept = directMeshes.filter(m => !candidates.includes(m))
+      const keptMin = [Infinity, Infinity, Infinity]
+      const keptMax = [-Infinity, -Infinity, -Infinity]
+      for (const m of kept) {
+        for (let k = 0; k < 3; k++) {
+          if (m.min[k] < keptMin[k]) keptMin[k] = m.min[k]
+          if (m.max[k] > keptMax[k]) keptMax[k] = m.max[k]
+        }
+      }
+      // Safety: the volume gap alone can also appear between small parts
+      // and the body on partial characters. Only drop meshes that actually
+      // enclose the kept figure, and never drop half or more of the model.
+      const enclosing = candidates.filter(c =>
+        c.min[0] <= keptMin[0] + 1e-3 && c.min[1] <= keptMin[1] + 1e-3 && c.min[2] <= keptMin[2] + 1e-3 &&
+        c.max[0] >= keptMax[0] - 1e-3 && c.max[1] >= keptMax[1] - 1e-3 && c.max[2] >= keptMax[2] - 1e-3)
+      if (enclosing.length && enclosing.length < kept.length) {
+        for (const m of enclosing) {
+          droppedMeshes.add(m)
+          console.log(`[Herosaver direct] dropped enclosing mesh "${m.name}" (volume ${m.volume.toExponential(1)}) as the wrapping cube`)
+        }
+        const notEnclosing = candidates.filter(c => !enclosing.includes(c))
+        if (notEnclosing.length) {
+          console.warn(`[Herosaver direct] kept ${notEnclosing.length} mesh(es) above the volume gap because they do not enclose the figure: ${notEnclosing.map(m => m.name).join(', ')}`)
+        }
+      } else {
+        console.warn('[Herosaver direct] volume-gap candidates do not enclose the kept figure - keeping everything (no cube dropped)')
       }
     } else {
       console.warn('[Herosaver direct] no oversized enclosing mesh found - nothing dropped as the cube')
@@ -748,32 +778,25 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   // identical data URIs.
   const cropCache = new Map()
   const cropCanvas = (src, rect, label, repackPhysical = false) => {
-    if (!src) return null
-    const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' : '')
+    if (!src || !rect) return null
+    const key = label + '|' + src.width + 'x' + src.height + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' : '')
     if (cropCache.has(key)) return cropCache.get(key)
-    let out = null
-    if (!rect || !(rect[2] > 0) || !(rect[3] > 0)) {
-      // No rect (or degenerate): whole atlas. Repack still applies.
-      out = document.createElement('canvas')
-      out.width = src.width
-      out.height = src.height
-      out.getContext('2d').drawImage(src, 0, 0)
-    } else {
-      const [ox, oy, sx, sy] = rect
-      // Canvas rows run v=0 at the top for read-back atlases (see
-      // readTargetToCanvas), so the rect's canvas y is simply oy * H.
-      const x0 = Math.max(0, Math.min(src.width - 1, Math.round(ox * src.width)))
-      const y0 = Math.max(0, Math.min(src.height - 1, Math.round(oy * src.height)))
-      const w = Math.max(1, Math.min(src.width - x0, Math.round(sx * src.width)))
-      const h = Math.max(1, Math.min(src.height - y0, Math.round(sy * src.height)))
-      out = document.createElement('canvas')
-      out.width = w
-      out.height = h
-      out.getContext('2d').drawImage(src, x0, y0, w, h, 0, 0, w, h)
-    }
-    if (repackPhysical && out) {
+    const [ox, oy, sx, sy] = rect
+    // Canvas rows run v=0 at the top for read-back atlases (see
+    // readTargetToCanvas), so the rect's canvas y is simply oy * H.
+    // Span rounding (x1 - x0) matches how decal/eye compositing spans rects.
+    const x0 = Math.max(0, Math.min(src.width - 1, Math.round(ox * src.width)))
+    const y0 = Math.max(0, Math.min(src.height - 1, Math.round(oy * src.height)))
+    const x1 = Math.max(x0 + 1, Math.min(src.width, Math.round((ox + sx) * src.width)))
+    const y1 = Math.max(y0 + 1, Math.min(src.height, Math.round((oy + sy) * src.height)))
+    const out = document.createElement('canvas')
+    out.width = x1 - x0
+    out.height = y1 - y0
+    out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height)
+    if (repackPhysical) {
       // HeroForge physical packing: R = roughness, G = metalness.
       // glTF metallicRoughnessTexture wants G = roughness, B = metalness.
+      // Background texels (rough=metal=0) become fully rough, not mirror.
       const ctx = out.getContext('2d')
       const image = ctx.getImageData(0, 0, out.width, out.height)
       const data = image.data
@@ -781,7 +804,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
         const rough = data[i]
         const metal = data[i + 1]
         data[i] = 255
-        data[i + 1] = rough
+        data[i + 1] = rough === 0 && metal === 0 ? 255 : rough
         data[i + 2] = metal
         data[i + 3] = 255
       }
@@ -791,11 +814,20 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     return out
   }
 
+  const cropUrlCache = new Map()
+  const cropUrl = (src, rect, label, repackPhysical = false) => {
+    const el = cropCanvas(src, rect, label, repackPhysical)
+    if (!el) return null
+    const key = label + '|' + el.width + 'x' + el.height + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' : '')
+    if (!cropUrlCache.has(key)) cropUrlCache.set(key, el.toDataURL('image/png'))
+    return cropUrlCache.get(key)
+  }
+
   const canvasIsBlack = el => {
     if (!el) return true
     const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
-    for (let i = 0; i < data.length; i += 16) {
-      if (data[i] || data[i + 1] || data[i + 2]) return false
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 8 || data[i + 1] > 8 || data[i + 2] > 8) return false
     }
     return true
   }
@@ -804,7 +836,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   // physical atlas at the triangles' atlas UVs (ground truth for whether a
   // part really came out metal, as in the soup exporter).
   const meshStats = dm => {
-    if (!physicalPixels || !dm.baked.uvs) return null
+    if (!physicalPixels || !dm.baked.uvs || !dm.rect) return null
     const { uvs, indices } = dm.baked
     const rect = dm.rect
     let metal = 0
@@ -830,9 +862,90 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   }
 
   // --- Per-mesh materials + assembly ----------------------------------------
+  // Mean atlas colour per mesh, used to pick the dominant paint for scalar
+  // PBR values (entries[0] is arbitrary object-key order, and multi-paint
+  // meshes exist). Brightness-normalised comparison, as paint matching
+  // always did: the atlas carries baked shading, proportions are the signal.
+  const colorData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const dominantPaint = (dm, entries) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.length) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    let sr = 0; let sg = 0; let sb = 0; let n = 0
+    const step = Math.max(3, Math.floor(indices.length / 9000) * 3)
+    for (let i = 0; i + 2 < indices.length; i += step) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      sr += colorData[o]; sg += colorData[o + 1]; sb += colorData[o + 2]; n++
+    }
+    if (!n) return null
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const meanN = norm([sr / n / 255, sg / n / 255, sb / n / 255])
+    let best = null
+    let bestD = Infinity
+    for (const e of entries) {
+      if (!e.stops || !e.stops.length) continue
+      for (const stop of e.stops) {
+        const sn = norm(stop)
+        const d = Math.hypot(meanN[0] - sn[0], meanN[1] - sn[1], meanN[2] - sn[2])
+        if (d < bestD) { bestD = d; best = e }
+      }
+    }
+    return best
+  }
+
   const familyEntry = family => {
     const fp = familyPbr(family)
     return { name: family, surface: family, metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+  }
+
+  // Per-mesh preview-shader texture uniforms beyond the baked atlases
+  // (e.g. a dedicated stage/pattern texture for the base, whose colour-atlas
+  // rect is all black). Returns a PNG data URL for the first non-atlas,
+  // non-eye texture uniform, or null. Called only when the atlas crop is
+  // missing/all-black, and logs what the shader actually samples.
+  const atlasTexUuids = new Set([colorTarget.texture?.uuid, physicalTarget?.texture?.uuid, bake?.targetsRGBA?.emissive?.texture?.uuid].filter(Boolean))
+  const altTextureDataUrl = mesh => {
+    const uniforms = mesh?.material?.uniforms
+    if (!uniforms) return null
+    const found = []
+    let fallback = null
+    for (const [uname, entry] of Object.entries(uniforms)) {
+      const tex = entry && entry.value
+      if (!tex || !tex.isTexture) continue
+      const img = tex.image
+      found.push(`${uname}(${img ? img.width + 'x' + img.height : 'no-image'})`)
+      if (/iris|sclera/i.test(uname)) continue
+      if (atlasTexUuids.has(tex.uuid)) continue
+      if (!fallback) fallback = tex
+    }
+    if (!fallback) return null
+    console.log(`[Herosaver] mesh "${mesh.name}" texture uniforms: ${found.join(', ')} — using "${Object.keys(uniforms).find(k => uniforms[k]?.value === fallback)}" as base texture`)
+    try {
+      const imageData = textureToImageData(fallback)
+      if (!imageData) return null
+      const c = document.createElement('canvas')
+      c.width = imageData.width
+      c.height = imageData.height
+      c.getContext('2d').putImageData(imageData, 0, 0)
+      return c.toDataURL('image/png')
+    } catch (e) {
+      console.warn(`[Herosaver] could not read alt texture for mesh "${mesh.name}":`, e)
+      return null
+    }
   }
 
   const meshDatas = []
@@ -843,11 +956,16 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const isMetalResponse = meanMetal >= 0.4
 
     let primary = null
-    if (/^eye/.test(dm.name)) primary = familyEntry('eyes')
-    else if (/^teeth/.test(dm.name)) primary = familyEntry('teeth')
+    // Eyeballs only (eyeL/eyeR/eye names) — /^eye/ also caught eyebrows,
+    // which are hair, not eyes. Surface name is 'eye' (the plugin's key).
+    const isEye = dm.name === 'eyeL' || dm.name === 'eyeR' || /^eyes?$/i.test(dm.name)
+    if (isEye) {
+      const fp = familyPbr('eyes')
+      primary = { name: 'eyes', surface: 'eye', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else if (/teeth/i.test(dm.name)) primary = familyEntry('teeth')
     else {
       const entries = meshPaintIds(dm.name).map(paintEntry)
-      primary = entries[0] || null
+      primary = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
     }
     if (!primary) {
       const family = meanMetal >= 0.6 ? 'metal' : (stats && stats.meanRough >= 0.75 ? 'cloth' : 'plastic')
@@ -857,39 +975,72 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
 
     const hasUv = !!dm.baked.uvs
     if (hasUv && !dm.rect) {
-      console.warn(`[Herosaver] no atlas rect for mesh "${dm.name}" - using the whole atlas as its texture`)
+      console.warn(`[Herosaver] no atlas rect for mesh "${dm.name}" - using flat paint colour fallback`)
     }
     const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
-    const physicalEl = hasUv ? cropCanvas(physicalCanvas, dm.rect, 'physical', true) : null
+    let colorUrl = colorEl ? cropUrl(canvas, dm.rect, 'color') : null
+    // All-black atlas crop (e.g. the base disc): the preview shader must be
+    // sampling something else for this mesh — try its texture uniforms,
+    // then the flat paint colour below.
+    if (colorEl && canvasIsBlack(colorEl)) {
+      console.warn(`[Herosaver] mesh "${dm.name}" colour crop is all black - trying shader texture uniforms / flat colour`)
+      colorUrl = altTextureDataUrl(dm.mesh)
+    } else if (!colorEl) {
+      colorUrl = altTextureDataUrl(dm.mesh)
+    }
+    const baseUrl = colorUrl
+    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
     const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    const occlusionEl = hasUv ? cropCanvas(occlusionCanvas, dm.rect, 'occlusion') : null
-    const emissiveMap = emissiveEl && !canvasIsBlack(emissiveEl) ? emissiveEl.toDataURL('image/png') : null
+    const emissiveMap = emissiveEl && !canvasIsBlack(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
+    const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const hasEmissive = !!(emissiveMap || pbr.emissive)
 
-    // Fallback flat colour (linearised paint stop) for meshes without UVs.
+    // Half-texel UV inset + clamp for cropped textures: HeroForge UVs can
+    // overshoot 0..1 slightly, and mip filtering at the crop edge would
+    // otherwise fringe (the standalone crops have no neighbours to bleed
+    // from, but edge texels still smear). Only when a crop exists.
+    let exportUvs = dm.baked.uvs
+    if (exportUvs && colorUrl && colorEl) {
+      exportUvs = new Float32Array(dm.baked.uvs)
+      const insetU = colorEl.width > 1 ? 0.5 / colorEl.width : 0
+      const insetV = colorEl.height > 1 ? 0.5 / colorEl.height : 0
+      for (let i = 0; i < exportUvs.length; i += 2) {
+        const u = Math.min(1, Math.max(0, exportUvs[i]))
+        const v = Math.min(1, Math.max(0, exportUvs[i + 1]))
+        exportUvs[i] = insetU + u * (1 - 2 * insetU)
+        exportUvs[i + 1] = insetV + v * (1 - 2 * insetV)
+      }
+    }
+
+    // Fallback flat colour (linearised paint stop) for meshes without a
+    // usable colour texture.
     let flatColor = null
-    if (!colorEl && pbr.stops && pbr.stops.length) {
+    if (!baseUrl && pbr.stops && pbr.stops.length) {
       const mid = pbr.stops[Math.min(1, pbr.stops.length - 1)]
-      flatColor = mid.map(c => Math.pow(Math.max(0, c), 2.2))
+      const srgbToLinear = c => {
+        c = Math.min(1, Math.max(0, c))
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+      }
+      flatColor = mid.map(srgbToLinear)
     }
 
     meshDatas.push({
       name: dm.name || pbr.name || 'part',
       positions: dm.baked.positions,
       normals: dm.baked.normals,
-      uvs: dm.baked.uvs,
+      uvs: exportUvs,
       indices: dm.baked.indices,
       material: {
         name: dm.name || pbr.name || 'part',
-        image: colorEl ? colorEl.toDataURL('image/png') : undefined,
+        image: baseUrl || undefined,
         color: flatColor || undefined,
-        metallicRoughness: physicalEl ? physicalEl.toDataURL('image/png') : undefined,
-        metallic: physicalEl ? 1 : (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)),
-        roughness: physicalEl ? 1 : (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)),
+        metallicRoughness: physicalUrl || undefined,
+        metallic: physicalUrl ? 1 : (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)),
+        roughness: physicalUrl ? 1 : (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)),
         clearcoat: pbr.clearcoat,
         sheenFactor: pbr.sheen,
         alpha: pbr.alpha,
-        occlusion: occlusionEl ? occlusionEl.toDataURL('image/png') : undefined,
+        occlusion: occlusionUrl || undefined,
         // Consumed by the Blender add-on (glTF extras become material
         // custom properties on import): surface family, alpha, glow
         // strength, source mesh name and atlas rect.
@@ -941,6 +1092,12 @@ window.saveTextures = async () => {
   saveTarget(
     'emissiveAtlas',
     bake.targetsRGBA.emissive
+  )
+  // Physical atlas (R = roughness, G = metalness in HeroForge packing) —
+  // dumped so the repack assumption can be verified against known parts.
+  saveTarget(
+    'physicalAtlas',
+    bake.targetsRGBA.physical
   )
 
   // AO pass target (R = ambient AO, G = sun occlusion) - inspect it when the
