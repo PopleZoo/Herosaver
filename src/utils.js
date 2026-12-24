@@ -306,11 +306,41 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
     }
   }
 
+  const uvs = uvAttr ? new Float32Array(uvAttr.array) : null
+
+  // Weld corners whose baked attributes are identical. Indexed sources are
+  // already shared, so this is a no-op for them; non-indexed sources (per-
+  // corner soup, e.g. after subdivision-style processing upstream) get
+  // their sharing back exactly where position+normal+UV agree - smooth
+  // surfaces become connected again (Blender's L-select works, shading
+  // seams stay where authored normals/UVs split). Corners merged here had
+  // identical positions, so no new degenerate triangles can appear.
+  const weldMap = new Map()
+  const remap = new Uint32Array(count)
+  const wPos = []
+  const wNorm = []
+  const wUv = uvs ? [] : null
+  for (let i = 0; i < count; i++) {
+    const p = i * 3
+    let k = Math.round(positions[p] * 100000) + ',' + Math.round(positions[p + 1] * 100000) + ',' + Math.round(positions[p + 2] * 100000) +
+      '|' + Math.round(outNormals[p] * 10000) + ',' + Math.round(outNormals[p + 1] * 10000) + ',' + Math.round(outNormals[p + 2] * 10000)
+    if (uvs) k += '|' + Math.round(uvs[i * 2] * 100000) + ',' + Math.round(uvs[i * 2 + 1] * 100000)
+    let idx = weldMap.get(k)
+    if (idx === undefined) {
+      idx = wPos.length / 3
+      weldMap.set(k, idx)
+      wPos.push(positions[p], positions[p + 1], positions[p + 2])
+      wNorm.push(outNormals[p], outNormals[p + 1], outNormals[p + 2])
+      if (wUv) wUv.push(uvs[i * 2], uvs[i * 2 + 1])
+    }
+    remap[i] = idx
+  }
+
   return {
-    positions,
-    normals: outNormals,
-    uvs: uvAttr ? new Float32Array(uvAttr.array) : null,
-    indices: new Uint32Array(kept)
+    positions: new Float32Array(wPos),
+    normals: new Float32Array(wNorm),
+    uvs: wUv ? new Float32Array(wUv) : null,
+    indices: new Uint32Array(kept.map(i => remap[i]))
   }
 }
 
