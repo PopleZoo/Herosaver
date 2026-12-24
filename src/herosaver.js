@@ -1659,7 +1659,7 @@ window.saveGlbExact = async () => {
         roughness: physicalUrl ? 1 : (pbr ? pbr.roughness : 0.6),
         clearcoat: pbr?.clearcoat,
         sheenFactor: pbr?.sheen,
-        alphaMode: 'BLEND',
+        alphaMode: primaryAlpha < 0.999 ? 'BLEND' : undefined,
         occlusion: occlusionUrl || undefined,
         occlusionTransform: transform,
         extras: {
