@@ -4,3 +4,5 @@ node_modules
 .DS_Store
 .cache
 .idea
+.codex/
+tools/Screenshot*.png
