@@ -321,7 +321,7 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
 // normals/UVs (baked by the caller into processed Z-up space). No welding
 // or soup expansion, so topology, seams and sharp features survive intact.
 // meshData: { name, positions, normals, uvs?, indices, material }
-export const exportDirectGLB = (meshes, { name = 'herosaver' } = {}) => {
+export const exportDirectGLB = (meshes, { name = 'herosaver', rawYUp = false } = {}) => {
   const builder = new GlbBuilder()
   const primitives = []
   const materialsJson = []
@@ -335,14 +335,20 @@ export const exportDirectGLB = (meshes, { name = 'herosaver' } = {}) => {
     const min = [Infinity, Infinity, Infinity]
     const max = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < vertCount; i++) {
-      const p = toYUp([md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]])
+      // rawYUp: input is already glTF Y-up world space (exact exporter) —
+      // applying toYUp again would rotate the model -90deg about X.
+      const p = rawYUp
+        ? [md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]]
+        : toYUp([md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]])
       positions.set(p, i * 3)
       for (let k = 0; k < 3; k++) {
         if (p[k] < min[k]) min[k] = p[k]
         if (p[k] > max[k]) max[k] = p[k]
       }
       if (normals) {
-        normals.set(toYUp([md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]), i * 3)
+        normals.set(rawYUp
+          ? [md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]
+          : toYUp([md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]), i * 3)
       }
     }
 

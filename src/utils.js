@@ -289,7 +289,14 @@ export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true
     const ux = positions[b] - positions[a]; const uy = positions[b + 1] - positions[a + 1]; const uz = positions[b + 2] - positions[a + 2]
     const vx = positions[c] - positions[a]; const vy = positions[c + 1] - positions[a + 1]; const vz = positions[c + 2] - positions[a + 2]
     const cx = uy * vz - uz * vy; const cy = uz * vx - ux * vz; const cz = ux * vy - uy * vx
-    if (cx * cx + cy * cy + cz * cz >= 1e-12) kept.push(indices[i], indices[i + 1], indices[i + 2])
+    // Scale-relative degeneracy: drop only collinear/collapsed triangles
+    // (cross ~ 0 vs the triangle's own longest edge), in any unit system.
+    const maxEdge2 = Math.max(
+      ux * ux + uy * uy + uz * uz,
+      vx * vx + vy * vy + vz * vz,
+      (positions[c] - positions[b]) ** 2 + (positions[c + 1] - positions[b + 1]) ** 2 + (positions[c + 2] - positions[b + 2]) ** 2
+    )
+    if (cx * cx + cy * cy + cz * cz >= 1e-14 * maxEdge2 * maxEdge2) kept.push(indices[i], indices[i + 1], indices[i + 2])
   }
 
   let outNormals = normals
