@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (3, 1, 0),
+    'version': (3, 2, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
     'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
@@ -45,7 +45,7 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 11
+GROUP_VERSION = 12
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.65  # celAmbient 0.2 x environment light - lifted to match the soft reference shading
@@ -67,7 +67,7 @@ GLOW_BOOST = 4.0
 # the body. A proximity tint computed from the glow light's position brings
 # the green spill back onto the arm, sleeve, vest and pants near the hammer.
 SPILL_RADIUS = 28.0
-SPILL_STRENGTH = 0.5
+SPILL_STRENGTH = 0.0
 
 # Glass paints (see paint_alpha): the alpha channel of the color atlas is the
 # physical transparency of the paint. Below this mean alpha a paint is glass.
