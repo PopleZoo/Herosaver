@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Herosaver
 // @namespace    https://github.com/PopleZoo/Herosaver
-// @version      1.4.0
+// @version      1.5.0
 // @description  Save Configuration and STLs from websites using the THREE.JS framework
 // @author       reformagus
 // @homepageURL  https://github.com/PopleZoo/Herosaver
@@ -31,7 +31,8 @@
   // "Save STL" exports the model with the surrounding cube/shell automatically
   // removed (cube removal runs locally in the bundle, no external page needed).
   GM_registerMenuCommand('Herosaver: Save STL', () => run('saveCleanStl'))
-  GM_registerMenuCommand('Herosaver: Save GLB (material families)', () => run('saveGlbByFamily'))
+  GM_registerMenuCommand('Herosaver: Save GLB (exact)', () => run('saveGlbExact'))
+  GM_registerMenuCommand('Herosaver: Save GLB (direct)', () => run('saveGlbByFamily'))
   GM_registerMenuCommand('Herosaver: Save JSON', () => run('saveJson'))
   GM_registerMenuCommand('Herosaver: Save Textures', () => run('saveTextures'))
 
@@ -109,7 +110,8 @@
 
     // "Save STL" runs the cube-removing export (saveCleanStl).
     body.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
-    body.appendChild(makeBtn('Save GLB (materials)', 'saveGlbByFamily', false))
+    body.appendChild(makeBtn('Save GLB (exact)', 'saveGlbExact', false))
+    body.appendChild(makeBtn('Save GLB (direct)', 'saveGlbByFamily', false))
     body.appendChild(makeBtn('Save Textures', 'saveTextures', false))
     body.appendChild(makeBtn('Save JSON', 'saveJson', false))
 

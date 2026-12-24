@@ -25,16 +25,16 @@ Alternatively, open the Tampermonkey dashboard, click **Create a new script**, a
 
 ### Usage
 
-Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save GLB (materials)**, **Save Textures** or **Save JSON**.
+Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save GLB (exact)**, **Save GLB (direct)**, **Save Textures** or **Save JSON**.
 
 **Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
 
-**Save GLB (materials)** exports the model (cube removed) as a `.glb` (glTF binary) directly from HeroForge's meshes: one primitive per mesh with its original index buffer, authored normals and UVs preserved (skinning/morphs and the current pose baked in), and a per-part material whose textures are cropped from HeroForge's baked atlases (color, metallic/roughness repacked to glTF packing, emissive, occlusion) plus the paint's own PBR scalars and surface family (`hfSurface` extras). No subdivision or part offsetting is applied — the geometry is the preview geometry. Import it with File → Import → glTF, then each part can get its own shader in Blender.
+**Save GLB (direct)** exports the model (cube removed) as a `.glb` (glTF binary) directly from HeroForge's meshes: one primitive per mesh with its original index buffer, authored normals and UVs preserved (skinning/morphs and the current pose baked in), and a per-part material whose textures are cropped from HeroForge's baked atlases (color, metallic/roughness repacked to glTF packing, emissive, occlusion) plus the paint's own PBR scalars and surface family (`hfSurface` extras). No subdivision or part offsetting is applied — the geometry is the preview geometry. Import it with File → Import → glTF, then each part can get its own shader in Blender.
 
 The GLB export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
 
-A verbatim variant is available from the dev console as `saveGlbExact()`: it serializes the preview scene as-is (shared atlases sampled via `KHR_texture_transform`, no crops or paint splitting) and downloads a `*_exact.glb`.
+**Save GLB (exact)** (panel/menu button, also `saveGlbExact()` in the dev console) serializes the preview scene as-is (shared atlases sampled via `KHR_texture_transform`, no crops or paint splitting) and downloads a `*_exact.glb`.
 
 ## Bridge (agent debugging)
 

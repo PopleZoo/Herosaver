@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         Herosaver Bridge
 // @namespace    https://github.com/PopleZoo/Herosaver
-// @version      1.0.0
+// @version      1.1.0
+// @downloadURL  https://raw.githubusercontent.com/PopleZoo/Herosaver/master/tools/herosaver-bridge.user.js
+// @updateURL    https://raw.githubusercontent.com/PopleZoo/Herosaver/master/tools/herosaver-bridge.user.js
 // @description  Polls a local bridge server (tools/bridge-server.js) and executes queued commands in the HeroForge page context, for agent-assisted debugging of the live CK scene.
 // @author       PopleZoo
 // @match        *://*.heroforge.com/*
@@ -271,6 +273,7 @@
     try {
       const meta = encodeURIComponent(JSON.stringify({ href: location.href, ua: navigator.userAgent }))
       const data = await gmRequest('GET', '/commands?client=' + meta)
+      setBadge('HS-BRIDGE connected ✓', '#4ade80')
       const commands = (data && data.commands) || []
       for (const cmd of commands) {
         log('executing', cmd.action || 'eval', cmd.id)
@@ -288,12 +291,31 @@
         }
         try { await gmRequest('POST', '/result', payload) } catch (e) { log('result post failed', e) }
         log('done', cmd.action || 'eval', 'ok=' + payload.ok)
+        setBadge('HS-BRIDGE ✓ ' + (cmd.action || 'eval'), '#4ade80')
       }
     } catch (e) {
-      // Server likely not running yet — stay quiet, retry next tick.
+      // Server likely not running yet — badge shows it, retry next tick.
+      setBadge('HS-BRIDGE server down — node tools/bridge-server.js', '#f87171')
     } finally {
       inFlight = false
     }
+  }
+
+  // Visible status pill (isolated-world console.log may not surface in the
+  // page DevTools console, so show connection state in the DOM instead).
+  const badge = document.createElement('div')
+  badge.id = 'hs-bridge-badge'
+  badge.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;padding:5px 10px;border-radius:999px;background:rgba(17,24,39,0.92);color:#9ca3af;font:600 11px system-ui,sans-serif;letter-spacing:.04em'
+  badge.textContent = 'HS-BRIDGE polling…'
+  if (document.body) document.body.appendChild(badge)
+  else window.addEventListener('DOMContentLoaded', () => document.body && document.body.appendChild(badge))
+  let badgeState = ''
+  const setBadge = (text, color) => {
+    const key = text + '|' + color
+    if (key === badgeState) return
+    badgeState = key
+    badge.textContent = text
+    badge.style.color = color
   }
 
   log('ready — poll every 1s')
