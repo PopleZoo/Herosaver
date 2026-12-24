@@ -741,11 +741,16 @@ const emissiveCropUsable = el => {
       // Never a colour map: eye textures (baked into the atlas already),
       // normal/occlusion/roughness-style maps (using a normal map as albedo
       // is how the base disc turned lavender-blue), and the bake atlases.
-      if (/iris|sclera|normal|occlusion|rough|metal|\bao\b|specular|height|displacement/i.test(uname)) continue
+      if (/iris|sclera|normal|occlusion|rough|metal|\bao\b|specular|height|displacement|atlas/i.test(uname)) continue
       if (atlasTexUuids.has(tex.uuid)) continue
       candidates.push({ uname, tex })
     }
-    const preferred = candidates.find(c => /map|color|colour|diffuse|albedo|stage|pattern|base/i.test(c.uname)) || candidates[0]
+    // Colour-ish names first; a CLUT (colour lookup table, e.g. the base
+    // disc's index->colour table) is only a last resort before generic maps.
+    const preferred = candidates.find(c => /color|colour|diffuse|albedo|stage|pattern|base/i.test(c.uname) && !/clut/i.test(c.uname))
+      || candidates.find(c => /clut/i.test(c.uname))
+      || candidates.find(c => /map/i.test(c.uname))
+      || candidates[0]
     const fallback = preferred?.tex
     if (!fallback) {
       if (found.length) console.log(`[Herosaver] mesh "${mesh.name}" texture uniforms: ${found.join(', ')} — no colour-map candidate`)
@@ -816,7 +821,7 @@ const prepareAtlases = async () => {
     for (let i = 0; i < physicalPixels.length; i += 4 * 251) {
       sr += physicalPixels[i]; sg += physicalPixels[i + 1]; sn++
     }
-    if (sn && sr / sn > 248 && sg / sn < 8) {
+    if (sn && sr / sn > 240 && sg / sn < 16) {
       console.warn(`[Herosaver] physical atlas looks degenerate (mean R=${(sr / sn).toFixed(1)}, G=${(sg / sn).toFixed(1)}) - falling back to paint scalar PBR`)
       physicalCanvas = null
       physicalPixels = null
