@@ -2,7 +2,7 @@
 
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { saveAs } from 'file-saver'
-import { character, getName, process, bakeDirectGeometry } from './utils'
+import { character, getName, process, bakeDirectGeometry, refreshCharacter } from './utils'
 import { removeCubeFromSTL } from './cube-remover'
 import { exportDirectGLB } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
@@ -15,6 +15,8 @@ window.HEROSAVER_BUILD = 'direct-1'
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
 const exportSTLBuffer = subdivisions => {
+  refreshCharacter()
+  if (!character) throw new Error('[Herosaver] CK.character not ready yet - open the character editor and retry')
   const group = process(character, subdivisions, !!character.data.mirroredPose)
   const view = new STLExporter().parse(group, { binary: true })
   // STLExporter binary mode returns a DataView; normalize to a plain ArrayBuffer.
@@ -24,11 +26,12 @@ const exportSTLBuffer = subdivisions => {
 }
 
 // export full scene as JSON (for debugging)
-window.saveJson = () => saveAs(new Blob([JSON.stringify(window.CK.data.getJson())], { type: 'application/json;charset=utf-8' }), `${getName()}.json`)
+window.saveJson = () => { refreshCharacter(); return saveAs(new Blob([JSON.stringify(window.CK.data.getJson())], { type: 'application/json;charset=utf-8' }), `${getName()}.json`) }
 
 // Debug: validate the corrected bakeSkinnedVertex formula against the live shader.
 // Call debugSkin() in DevTools after loading herosaver.js to verify skinning output.
 window.debugSkin = () => {
+  refreshCharacter()
   let mesh = null
   character.traverseVisible(o => { if (o.isSkinnedMesh && o.name === 'bodyLower') mesh = o })
   if (!mesh) { character.traverseVisible(o => { if (o.isSkinnedMesh && !mesh) mesh = o }) }
@@ -109,6 +112,7 @@ window.saveStl = subdivisions => {
 // by name. Run heroMeshes() in DevTools and look for an axis-aligned box whose
 // size encloses the whole figure - that is the cube.
 window.heroMeshes = () => {
+  refreshCharacter()
   const rows = []
   character.updateMatrixWorld(true)
   character.traverse(mesh => {
@@ -447,6 +451,11 @@ const compositePartDecals = (type, canvas, layout, additive = false) => {
 // compatibility and ignored: direct export is original-resolution and
 // faithful to the preview geometry.
 window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
+  refreshCharacter()
+  if (!character) {
+    console.warn('[Herosaver] CK.character not ready yet - open the character editor and retry')
+    return
+  }
   if (subdivisions) console.warn('[Herosaver] direct GLB export ignores subdivisions (original-resolution meshes)')
   if (offsetStrength) console.warn('[Herosaver] direct GLB export ignores part offset (faithful overlapping geometry)')
   const base = getFileBase()
@@ -909,6 +918,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.
 window.saveTextures = async () => {
+  refreshCharacter()
   await refreshAtlases()
   const seen = new Set()
 

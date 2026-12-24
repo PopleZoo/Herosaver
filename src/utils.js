@@ -1,7 +1,16 @@
 import { MeshBasicMaterial, Group, Mesh, Matrix4, Vector3 } from 'three'
 import { SubdivisionModifier } from 'three/examples/jsm/modifiers/SubdivisionModifier.js'
 
-export const { character } = window.CK
+// Resolved lazily, not at bundle load: the loader fetches and evals this
+// bundle asynchronously, and if CK is not ready yet a load-time destructure
+// throws and kills the whole bundle (HEROSAVER_BUILD never gets set).
+// Export entry points call refreshCharacter() first.
+export let character = window.CK && window.CK.character
+
+export const refreshCharacter = () => {
+  character = window.CK && window.CK.character
+  return character
+}
 
 export const getName = () => character.data.meta.character_name === '' | !character.data.meta.character_name ? 'Hero' : character.data.meta.character_name
 
