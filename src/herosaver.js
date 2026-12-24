@@ -1177,10 +1177,14 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   // eyes, teeth, decal overlays) z-fight and clip through each other in
   // Blender without it. Each mesh nudges along its authored normals,
   // largest least, smallest most. Exact export stays verbatim (no offset).
-  const offsetVal = offsetStrength === undefined ? 0.1 : offsetStrength
+  const offsetVal = offsetStrength === undefined ? 0.04 : offsetStrength
   if (offsetVal) {
     const ranked = [...directMeshes].sort((a, b) => b.baked.indices.length - a.baked.indices.length)
     ranked.forEach((dm, rank) => {
+      // Small face parts (eyes/teeth/tongue/brows) sit inside the face
+      // shell by design: offsetting them inflates them ~15% and pushes
+      // teeth through the lips. Leave them at source position.
+      if (/eye|teeth|tongue|brow/i.test(dm.name)) return
       const off = offsetVal * (0.1 + 0.9 * (ranked.length > 1 ? (ranked.length - 1 - rank) / (ranked.length - 1) : 1))
       const { positions, normals } = dm.baked
       for (let i = 0; i < positions.length; i += 3) {
@@ -1461,7 +1465,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)) : pbr.roughness),
           clearcoat: pbr.clearcoat,
           sheenFactor: pbr.sheen,
-          alphaMode: pbr.alpha < 0.999 ? 'BLEND' : undefined,
+          alphaMode: pbr.alpha < 0.5 ? 'BLEND' : undefined,
           occlusion: occlusionUrl || undefined,
           normalMap: normalUrl || undefined,
           // Carried for external tools (glTF extras become material
@@ -1683,7 +1687,7 @@ window.saveGlbExact = async () => {
         roughness: physicalUrl ? 1 : (pbr ? pbr.roughness : 0.6),
         clearcoat: pbr?.clearcoat,
         sheenFactor: pbr?.sheen,
-        alphaMode: primaryAlpha < 0.999 ? 'BLEND' : undefined,
+        alphaMode: primaryAlpha < 0.5 ? 'BLEND' : undefined,
         occlusion: occlusionUrl || undefined,
         occlusionTransform: transform,
         normalMap: normalMapDataUrl(dm.mesh) || undefined,
