@@ -1543,17 +1543,7 @@ window.saveGlbExact = async () => {
     pctx.putImageData(image, 0, 0)
     physicalUrl = pc.toDataURL('image/png')
   }
-  let emissiveUrl = null
-  if (emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas)) {
-    // Global gain (capped x4) so dim emissive masks register in Blender;
-    // per-mesh crops in the direct exporter normalize individually.
-    const ne = document.createElement('canvas')
-    ne.width = emissiveCanvas.width
-    ne.height = emissiveCanvas.height
-    ne.getContext('2d').drawImage(emissiveCanvas, 0, 0)
-    applyGain(ne, emissiveGainFor(ne, 4))
-    emissiveUrl = ne.toDataURL('image/png')
-  }
+  const emissiveUrl = emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas) ? emissiveCanvas.toDataURL('image/png') : null
   const occlusionUrl = occlusionCanvas ? occlusionCanvas.toDataURL('image/png') : null
 
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
@@ -1644,8 +1634,10 @@ window.saveGlbExact = async () => {
       if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
     }
     // No scalar fallback: a whole-mesh scalar emissive would glow paints
-    // that are only emissive in zones. Map-only, at authored intensity.
-    const emissiveStrengthVal = emissiveMapUrl ? 3.0 : undefined
+    // that are only emissive in zones. Map-only, with per-mesh strength
+    // derived from the rect's emissive p99 (byte gain^2.2 = linear-space
+    // equivalent of the direct exporter's per-crop normalization).
+    const emissiveStrengthVal = emissiveMapUrl ? Math.min(64, Math.pow(emissiveGainFor(emissiveEl, 16), 2.2)) : undefined
     // Base image: shared atlas via transform when a rect exists; a black
     // rect falls back to a shader texture uniform, then flat paint colour.
     let baseImage = dm.rect ? colorUrl : null
