@@ -35,3 +35,7 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 The GLB export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
 
 A verbatim variant is available from the dev console as `saveGlbExact()`: it serializes the preview scene as-is (shared atlases sampled via `KHR_texture_transform`, no crops or paint splitting) and downloads a `*_exact.glb`.
+
+## Bridge (agent debugging)
+
+`tools/bridge-server.js` + `tools/herosaver-bridge.user.js` form a loopback-only debugging bridge: the userscript polls a local Node server and executes queued commands in the HeroForge page context (inspect `CK` scene/bake/uniforms, arm network logging, run arbitrary snippets, trigger exports). Start it with `node tools/bridge-server.js`, install the bridge userscript in Tampermonkey, open the character editor, then queue commands with curl, e.g. `curl -X POST http://127.0.0.1:8765/command -H "content-type: application/json" -d '{"action":"status"}'` and poll `/result?id=…`. Actions: `status`, `meshes`, `uniforms`, `bake`, `decals`, `netlog`, `exportDirect`, `exportExact`, plus arbitrary `{code}` snippets. The server executes whatever local processes ask it to run in your logged-in tab — stop it (Ctrl+C) when done.
