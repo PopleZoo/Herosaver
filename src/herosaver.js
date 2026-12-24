@@ -1387,12 +1387,11 @@ window.saveGlbExact = async () => {
     }
 
     // Emissive: raw rect crop at authored intensity (texels already carry
-    // colour; white factor) — the preview shader's verbatim behaviour.
-    // Exception: sparse dim glow zones (veins, thin tentacle lines:
-    // coverage>16 texels under 25% of the crop, p99 in the dim range) get
-    // the normalized crop so they register at all. Broad washes (cape,
-    // clothing glow gradients, face rect) stay verbatim — normalizing
-    // those blew whole garments to mint slabs at strength 3.
+    // colour; white factor) — the preview shader's verbatim behaviour and
+    // the direct exporter's recipe. Per-crop normalization was tried and
+    // rejected: rect coverage is diluted by unused padding texels, so
+    // even broad dim washes (cape, sleeves, boot trim, face rect) took
+    // the "sparse" branch and blew out to mint slabs.
     let emissiveFactor = [1, 1, 1]
     let bestLum = -1
     for (const e of entries) {
@@ -1404,21 +1403,9 @@ window.saveGlbExact = async () => {
     let emissiveMapUrl = null
     let emissiveStrengthVal = undefined
     if (emissiveEl && emissiveCropUsable(emissiveEl)) {
-      const data = emissiveEl.getContext('2d').getImageData(0, 0, emissiveEl.width, emissiveEl.height).data
-      const vals = []
-      for (let k = 0; k < data.length; k += 16) vals.push(Math.max(data[k], data[k + 1], data[k + 2]))
-      vals.sort((a, b) => a - b)
-      const p99 = vals.length ? (vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.99))] || 0) : 0
-      const coverage = vals.length ? vals.filter(v => v > 16).length / vals.length : 0
-      if (coverage <= 0.25 && p99 >= 16 && p99 < 200) {
-        emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true)
-        if (bestLum < 0) emissiveFactor = [1, 1, 1]
-        emissiveStrengthVal = 2.0
-      } else {
-        emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive')
-        emissiveFactor = [1, 1, 1]
-        emissiveStrengthVal = 1.0
-      }
+      emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive')
+      emissiveFactor = [1, 1, 1]
+      emissiveStrengthVal = 1.0
     } else if (bestLum >= 0) {
       // Scalar-only glow (no usable texels): whole-mesh paint emissive.
       emissiveStrengthVal = 1.0
