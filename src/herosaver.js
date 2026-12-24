@@ -733,6 +733,32 @@ const canvasIsBlack = el => {
   return true
 }
 
+// Gain that lifts an emissive canvas's p99 (max-channel) to full range,
+// capped. Emissive bake texels are dim masks (veins p90 ~30/255).
+const emissiveGainFor = (el, cap) => {
+  if (!el) return 1
+  const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
+  const vals = []
+  for (let k = 0; k < data.length; k += 16) vals.push(Math.max(data[k], data[k + 1], data[k + 2]))
+  if (!vals.length) return 1
+  vals.sort((a, b) => a - b)
+  const p99 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.99))] || 0
+  return p99 > 0 ? Math.min(cap, 255 / p99) : 1
+}
+
+const applyGain = (el, gain) => {
+  if (!el || gain <= 1) return
+  const ctx = el.getContext('2d')
+  const image = ctx.getImageData(0, 0, el.width, el.height)
+  const data = image.data
+  for (let k = 0; k < data.length; k += 4) {
+    data[k] = Math.min(255, data[k] * gain)
+    data[k + 1] = Math.min(255, data[k + 1] * gain)
+    data[k + 2] = Math.min(255, data[k + 2] * gain)
+  }
+  ctx.putImageData(image, 0, 0)
+}
+
 // Decode an all-black-RGB crop whose design lives in the alpha channel
 // (the base disc: grey top + black Greek-key strokes encoded as alpha
 // islands on transparent ground). Rebuilds it as opaque grey x alpha —
