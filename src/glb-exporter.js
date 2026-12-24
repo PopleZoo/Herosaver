@@ -34,7 +34,7 @@ const ELEMENT_ARRAY_BUFFER = 34963
 
 const align4 = n => (n + 3) & ~3
 const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
-const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
+const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }
 
 // The export pipeline works Z-up (rotated for printing), glTF is Y-up.
 // Rotating -90° about X keeps the winding intact and makes Blender (which
@@ -144,6 +144,7 @@ class GlbBuilder {
     }
     if (group.extras) material.extras = group.extras
     if (group.occlusion) material.occlusionTexture = this.texInfo(group.occlusion, group.occlusionTransform)
+    if (group.normalMap) material.normalTexture = this.texInfo(group.normalMap, group.normalTransform)
     if (group.alphaMode) material.alphaMode = group.alphaMode
     if (group.alpha !== undefined && group.alpha < 0.999) {
       // Only the alpha component is ours: the RGB factor may already carry a
@@ -354,6 +355,16 @@ export const exportDirectGLB = (meshes, { name = 'herosaver', rawYUp = false } =
 
     const attributes = { POSITION: builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max }) }
     if (normals) attributes.NORMAL = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
+    if (md.tangents) {
+      const tangents = new Float32Array(vertCount * 4)
+      for (let i = 0; i < vertCount; i++) {
+        const t = rawYUp
+          ? [md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2], md.tangents[i * 4 + 3]]
+          : (() => { const v = toYUp([md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2]]); return [v[0], v[1], v[2], md.tangents[i * 4 + 3]] })()
+        tangents.set(t, i * 4)
+      }
+      attributes.TANGENT = builder.addAccessor(tangents, ARRAY_BUFFER, 'VEC4')
+    }
     if (md.uvs) attributes.TEXCOORD_0 = builder.addAccessor(new Float32Array(md.uvs), ARRAY_BUFFER, 'VEC2')
     const idxAcc = builder.addIndexAccessor(new Uint32Array(md.indices))
 

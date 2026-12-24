@@ -353,11 +353,77 @@ export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true
     remap[i] = idx
   }
 
+  const weldedPositions = new Float32Array(wPos)
+  const weldedNormals = new Float32Array(wNorm)
+  const weldedUvs = wUv ? new Float32Array(wUv) : null
+  const weldedIndices = new Uint32Array(kept.map(i => remap[i]))
+
+  // Per-vertex tangents for normal mapping (HeroForge meshes carry no
+  // tangent attribute; the preview shader derives frames in-shader).
+  // Accumulated from triangle UV/position derivatives, orthogonalized
+  // against the baked normals, handedness from accumulated bitangents.
+  let tangents = null
+  if (weldedUvs) {
+    const vCount = weldedPositions.length / 3
+    const tanAcc = new Float32Array(vCount * 3)
+    const bitAcc = new Float32Array(vCount * 3)
+    for (let t = 0; t + 2 < weldedIndices.length; t += 3) {
+      const i0 = weldedIndices[t]; const i1 = weldedIndices[t + 1]; const i2 = weldedIndices[t + 2]
+      const p0 = i0 * 3; const p1 = i1 * 3; const p2 = i2 * 3
+      const e1x = weldedPositions[p1] - weldedPositions[p0]
+      const e1y = weldedPositions[p1 + 1] - weldedPositions[p0 + 1]
+      const e1z = weldedPositions[p1 + 2] - weldedPositions[p0 + 2]
+      const e2x = weldedPositions[p2] - weldedPositions[p0]
+      const e2y = weldedPositions[p2 + 1] - weldedPositions[p0 + 1]
+      const e2z = weldedPositions[p2 + 2] - weldedPositions[p0 + 2]
+      const duv1x = weldedUvs[i1 * 2] - weldedUvs[i0 * 2]
+      const duv1y = weldedUvs[i1 * 2 + 1] - weldedUvs[i0 * 2 + 1]
+      const duv2x = weldedUvs[i2 * 2] - weldedUvs[i0 * 2]
+      const duv2y = weldedUvs[i2 * 2 + 1] - weldedUvs[i0 * 2 + 1]
+      const det = duv1x * duv2y - duv2x * duv1y
+      if (Math.abs(det) < 1e-12) continue
+      const inv = 1 / det
+      const tx = (e1x * duv2y - e2x * duv1y) * inv
+      const ty = (e1y * duv2y - e2y * duv1y) * inv
+      const tz = (e1z * duv2y - e2z * duv1y) * inv
+      const bx = (e2x * duv1x - e1x * duv2x) * inv
+      const by = (e2y * duv1x - e1y * duv2x) * inv
+      const bz = (e2z * duv1x - e1z * duv2x) * inv
+      for (const vi of [i0, i1, i2]) {
+        tanAcc[vi * 3] += tx; tanAcc[vi * 3 + 1] += ty; tanAcc[vi * 3 + 2] += tz
+        bitAcc[vi * 3] += bx; bitAcc[vi * 3 + 1] += by; bitAcc[vi * 3 + 2] += bz
+      }
+    }
+    tangents = new Float32Array(vCount * 4)
+    for (let i = 0; i < vCount; i++) {
+      const p = i * 3
+      const nx = weldedNormals[p]; const ny = weldedNormals[p + 1]; const nz = weldedNormals[p + 2]
+      let tx = tanAcc[p]; let ty = tanAcc[p + 1]; let tz = tanAcc[p + 2]
+      const dot = tx * nx + ty * ny + tz * nz
+      tx -= nx * dot; ty -= ny * dot; tz -= nz * dot
+      let len = Math.hypot(tx, ty, tz)
+      if (len < 1e-8) {
+        // Degenerate UV area: pick any vector perpendicular to the normal.
+        const ax = Math.abs(nx) < 0.9 ? 1 : 0
+        const ay = Math.abs(nx) < 0.9 ? 0 : 1
+        tx = ay * nz - 0 * ny; ty = 0 * nx - ax * nz; tz = ax * ny - ay * nx
+        len = Math.hypot(tx, ty, tz) || 1
+      }
+      tx /= len; ty /= len; tz /= len
+      const cx = ny * tz - nz * ty
+      const cy = nz * tx - nx * tz
+      const cz = nx * ty - ny * tx
+      const handed = (cx * bitAcc[p] + cy * bitAcc[p + 1] + cz * bitAcc[p + 2]) < 0 ? -1 : 1
+      tangents[i * 4] = tx; tangents[i * 4 + 1] = ty; tangents[i * 4 + 2] = tz; tangents[i * 4 + 3] = handed
+    }
+  }
+
   return {
-    positions: new Float32Array(wPos),
-    normals: new Float32Array(wNorm),
-    uvs: wUv ? new Float32Array(wUv) : null,
-    indices: new Uint32Array(kept.map(i => remap[i]))
+    positions: weldedPositions,
+    normals: weldedNormals,
+    tangents,
+    uvs: weldedUvs,
+    indices: weldedIndices
   }
 }
 

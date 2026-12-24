@@ -844,6 +844,33 @@ const emissiveCropUsable = el => {
     }
   }
 
+// Per-mesh normalMap uniform (a real per-part image texture, unlike the
+// atlas samplers) as a PNG data URL, cached by texture UUID. Returns null
+// for render-target-backed or missing maps (e.g. bodyUpper's normalMap is
+// a target; its image map lives in normalMap2 with a blend factor we do
+// not reproduce).
+const normalMapUrlCache = new Map()
+const normalMapDataUrl = mesh => {
+  const tex = mesh?.material?.uniforms?.normalMap?.value
+  if (!tex || !tex.isTexture) return null
+  if (normalMapUrlCache.has(tex.uuid)) return normalMapUrlCache.get(tex.uuid)
+  let url = null
+  try {
+    const imageData = textureToImageData(tex)
+    if (imageData) {
+      const c = document.createElement('canvas')
+      c.width = imageData.width
+      c.height = imageData.height
+      c.getContext('2d').putImageData(imageData, 0, 0)
+      url = c.toDataURL('image/png')
+    }
+  } catch (e) {
+    console.warn(`[Herosaver] could not read normalMap for mesh "${mesh.name}":`, e)
+  }
+  normalMapUrlCache.set(tex.uuid, url)
+  return url
+}
+
 // Shared atlas preparation for the GLB exporters: colour atlas with
 // decals + procedural eyes composited, physical, emissive (+decals)
 // and occlusion canvases. Returns null when no colour atlas exists.
@@ -1358,6 +1385,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive', false, true) : null
     const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
+    const normalUrl = normalMapDataUrl(dm.mesh)
 
     // Half-texel UV inset + clamp for cropped textures: HeroForge UVs can
     // overshoot 0..1 slightly, and mip filtering at the crop edge would
@@ -1421,6 +1449,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
         name: dm.name || pbr.name || 'part',
         positions: dm.baked.positions,
         normals: dm.baked.normals,
+        tangents: dm.baked.tangents,
         uvs: exportUvs,
         indices: region.indices,
         material: {
@@ -1434,6 +1463,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
           sheenFactor: pbr.sheen,
           alphaMode: pbr.alpha < 0.999 ? 'BLEND' : undefined,
           occlusion: occlusionUrl || undefined,
+          normalMap: normalUrl || undefined,
           // Carried for external tools (glTF extras become material
           // custom properties on import): surface family, alpha, glow
           // strength, source mesh name, paint name and atlas rect.
@@ -1551,6 +1581,7 @@ window.saveGlbExact = async () => {
     }
     directMeshes.push({
       name: mesh.name || ('mesh_' + directMeshes.length),
+      mesh,
       baked,
       rect: validRect(getMeshRect(mesh, rects)),
       min,
@@ -1646,6 +1677,7 @@ window.saveGlbExact = async () => {
       name: dm.name,
       positions: dm.baked.positions,
       normals: dm.baked.normals,
+      tangents: dm.baked.tangents,
       uvs: dm.baked.uvs,
       indices: dm.baked.indices,
       material: {
@@ -1662,6 +1694,7 @@ window.saveGlbExact = async () => {
         alphaMode: primaryAlpha < 0.999 ? 'BLEND' : undefined,
         occlusion: occlusionUrl || undefined,
         occlusionTransform: transform,
+        normalMap: normalMapDataUrl(dm.mesh) || undefined,
         extras: {
           hfSurface: pbr?.surface || undefined,
           hfAlpha: primaryAlpha < 0.999 ? +primaryAlpha.toFixed(3) : undefined,
