@@ -439,36 +439,29 @@ const compositePartDecals = (type, canvas, layout, additive = false) => {
   return result
 }
 
-// Export the character as a direct GLB: one primitive per HeroForge mesh
-// with its original index buffer, skinned/morphed positions and authored
-// normals baked by bakeDirectGeometry(), original UVs, and a per-part
-// material whose textures are cropped from the baked atlases by the mesh's
-// own rect (uvPosScl uniform). This replaces the old triangle-soup export
-// (subdivision + soup expansion + UV rect remapping + per-triangle paint
-// colour matching + part offsetting), which lost topology, authored
-// normals and sharp features, and mis-assigned paints/rects on some parts.
-// The `subdivisions`/`offsetStrength` parameters are accepted for caller
-// compatibility and ignored: direct export is original-resolution and
-// faithful to the preview geometry.
-window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
-  refreshCharacter()
-  if (!character) {
-    console.warn('[Herosaver] CK.character not ready yet - open the character editor and retry')
-    return
+// A usable atlas rect is finite, positive-sized and inside [0,1]^2. A
+  // stale/default uniform (e.g. [0,0,1,1]) or an out-of-range rect must not
+  // silently crop the wrong atlas region, so it is treated as missing.
+  const validRect = r => {
+    if (!r || r.length < 4) return null
+    const [ox, oy, sx, sy] = r
+    if (![ox, oy, sx, sy].every(Number.isFinite)) return null
+    if (!(sx > 0) || !(sy > 0)) return null
+    if (ox < -1e-4 || oy < -1e-4 || ox + sx > 1 + 1e-3 || oy + sy > 1 + 1e-3) return null
+    return [ox, oy, sx, sy]
   }
-  if (subdivisions) console.warn('[Herosaver] direct GLB export ignores subdivisions (original-resolution meshes)')
-  if (offsetStrength) console.warn('[Herosaver] direct GLB export ignores part offset (faithful overlapping geometry)')
-  const base = getFileBase()
+
+// Shared atlas preparation for the GLB exporters: colour atlas with
+// decals + procedural eyes composited, physical, emissive (+decals)
+// and occlusion canvases. Returns null when no colour atlas exists.
+const prepareAtlases = async () => {
   await refreshAtlases()
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
     console.warn('[Herosaver] no color atlas available')
-    return
+    return null
   }
-  const mirroredPose = !!character.data.mirroredPose
   const atlasLayout = getAtlasLayout()
-  const rects = atlasLayout.rects || {}
-
   // --- Atlas canvases -----------------------------------------------------
   // Colour atlas with decal overlays and the procedural eye look composited
   // in (same preparation the soup exporter used).
@@ -564,6 +557,11 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
   }
 
+  return { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout }
+}
+
+// Paint definition helpers shared by the GLB exporters.
+const makePaintHelpers = () => {
   // --- Paint definitions --------------------------------------------------
   // The character carries its own shader table (CK.character.data.shaders),
   // the preset catalog lives in CK.Options.shaders and surface types in
@@ -676,19 +674,38 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
   }
 
-  // --- Direct geometry collection -----------------------------------------
-  // A usable atlas rect is finite, positive-sized and inside [0,1]^2. A
-  // stale/default uniform (e.g. [0,0,1,1]) or an out-of-range rect must not
-  // silently crop the wrong atlas region, so it is treated as missing.
-  const validRect = r => {
-    if (!r || r.length < 4) return null
-    const [ox, oy, sx, sy] = r
-    if (![ox, oy, sx, sy].every(Number.isFinite)) return null
-    if (!(sx > 0) || !(sy > 0)) return null
-    if (ox < -1e-4 || oy < -1e-4 || ox + sx > 1 + 1e-3 || oy + sy > 1 + 1e-3) return null
-    return [ox, oy, sx, sy]
-  }
+  return { paintDef, surfaceNameOf, meshPaintIds, paintEntry }
+}
 
+// Export the character as a direct GLB: one primitive per HeroForge mesh
+// with its original index buffer, skinned/morphed positions and authored
+// normals baked by bakeDirectGeometry(), original UVs, and a per-part
+// material whose textures are cropped from the baked atlases by the mesh's
+// own rect (uvPosScl uniform). This replaces the old triangle-soup export
+// (subdivision + soup expansion + UV rect remapping + per-triangle paint
+// colour matching + part offsetting), which lost topology, authored
+// normals and sharp features, and mis-assigned paints/rects on some parts.
+// The `subdivisions`/`offsetStrength` parameters are accepted for caller
+// compatibility and ignored: direct export is original-resolution and
+// faithful to the preview geometry.
+window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
+  refreshCharacter()
+  if (!character) {
+    console.warn('[Herosaver] CK.character not ready yet - open the character editor and retry')
+    return
+  }
+  if (subdivisions) console.warn('[Herosaver] direct GLB export ignores subdivisions (original-resolution meshes)')
+  if (offsetStrength) console.warn('[Herosaver] direct GLB export ignores part offset (faithful overlapping geometry)')
+  const base = getFileBase()
+  const mirroredPose = !!character.data.mirroredPose
+  const atlases = await prepareAtlases()
+  if (!atlases) return
+  const { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  const rects = atlasLayout.rects || {}
+
+  const { paintDef, surfaceNameOf, meshPaintIds, paintEntry } = makePaintHelpers()
+
+  // --- Direct geometry collection -----------------------------------------
   character.updateMatrixWorld(true)
   const directMeshes = []
   character.traverse(mesh => {
@@ -1138,6 +1155,189 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
 
   console.log(`[Herosaver] direct GLB: ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
   saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_direct.glb`)
+}
+
+// Export the character exactly as the preview scene holds it: one primitive
+// per mesh with verbatim attributes (skinning/morphs baked for pose only —
+// no process transform, no subdivision, no UV remapping/inset, no crops,
+// no paint splitting), and one material per mesh sampling the shared baked
+// atlases through the mesh's own uvPosScl rect via KHR_texture_transform —
+// the same sampling HeroForge's shader performs. The only remaining
+// conversions are the ones glTF itself requires: world-space bake (node
+// transforms flattened), Z-up to Y-up, and physical-atlas channel repack.
+window.saveGlbExact = async () => {
+  refreshCharacter()
+  if (!character) {
+    console.warn('[Herosaver] CK.character not ready yet - open the character editor and retry')
+    return
+  }
+  const base = getFileBase()
+  const mirroredPose = !!character.data.mirroredPose
+  const atlases = await prepareAtlases()
+  if (!atlases) return
+  const { canvas, physicalCanvas, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  const rects = atlasLayout.rects || {}
+  const { meshPaintIds, paintEntry } = makePaintHelpers()
+
+  const wholeCanvasIsBlack = el => {
+    if (!el) return true
+    const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 8 || data[i + 1] > 8 || data[i + 2] > 8) return false
+    }
+    return true
+  }
+
+  // Shared atlas textures (whole canvases). Physical is repacked once for
+  // glTF channel conventions (HF: R=roughness, G=metalness).
+  const colorUrl = canvas.toDataURL('image/png')
+  let physicalUrl = null
+  if (physicalCanvas) {
+    const pc = document.createElement('canvas')
+    pc.width = physicalCanvas.width
+    pc.height = physicalCanvas.height
+    const pctx = pc.getContext('2d')
+    pctx.drawImage(physicalCanvas, 0, 0)
+    const image = pctx.getImageData(0, 0, pc.width, pc.height)
+    const data = image.data
+    for (let i = 0; i < data.length; i += 4) {
+      const rough = data[i]
+      const metal = data[i + 1]
+      data[i] = 255
+      data[i + 1] = rough === 0 && metal === 0 ? 255 : rough
+      data[i + 2] = metal
+      data[i + 3] = 255
+    }
+    pctx.putImageData(image, 0, 0)
+    physicalUrl = pc.toDataURL('image/png')
+  }
+  const emissiveUrl = emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas) ? emissiveCanvas.toDataURL('image/png') : null
+  const occlusionUrl = occlusionCanvas ? occlusionCanvas.toDataURL('image/png') : null
+
+  // Collect meshes exactly as they are in the scene (index/UVs verbatim).
+  character.updateMatrixWorld(true)
+  const directMeshes = []
+  character.traverse(mesh => {
+    const geometry = mesh.geometry
+    if (!geometry || !(geometry.attributes && geometry.attributes.position)) return
+    let baked
+    try {
+      baked = bakeDirectGeometry(mesh, mirroredPose, { processTransform: false })
+    } catch (err) {
+      console.warn(`[Herosaver] exact bake failed for mesh "${mesh.name}", skipping:`, err)
+      return
+    }
+    if (!baked.indices.length) return
+    const pos = baked.positions
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < pos.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        if (pos[i + k] < min[k]) min[k] = pos[i + k]
+        if (pos[i + k] > max[k]) max[k] = pos[i + k]
+      }
+    }
+    directMeshes.push({
+      name: mesh.name || ('mesh_' + directMeshes.length),
+      baked,
+      rect: validRect(getMeshRect(mesh, rects)),
+      min,
+      max,
+      volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2])
+    })
+  })
+
+  // Drop only enclosing cube-shell meshes above the volume gap (same guard
+  // as the direct exporter: never drop non-enclosing or most of the model).
+  const droppedMeshes = new Set()
+  {
+    const byVolume = directMeshes.filter(m => m.volume > 0).sort((a, b) => a.volume - b.volume)
+    let splitPos = -1
+    let maxRatio = 1
+    for (let k = 0; k < byVolume.length - 1; k++) {
+      const ratio = byVolume[k + 1].volume / byVolume[k].volume
+      if (ratio > maxRatio) { maxRatio = ratio; splitPos = k }
+    }
+    console.log(`[Herosaver exact] ${directMeshes.length} mesh(es), largest volume gap ${maxRatio.toExponential(1)}x`)
+    if (splitPos >= 0 && maxRatio > 1000) {
+      const candidates = byVolume.slice(splitPos + 1)
+      const kept = directMeshes.filter(m => !candidates.includes(m))
+      const keptMin = [Infinity, Infinity, Infinity]
+      const keptMax = [-Infinity, -Infinity, -Infinity]
+      for (const m of kept) {
+        for (let k = 0; k < 3; k++) {
+          if (m.min[k] < keptMin[k]) keptMin[k] = m.min[k]
+          if (m.max[k] > keptMax[k]) keptMax[k] = m.max[k]
+        }
+      }
+      const enclosing = candidates.filter(c =>
+        c.min[0] <= keptMin[0] + 1e-3 && c.min[1] <= keptMin[1] + 1e-3 && c.min[2] <= keptMin[2] + 1e-3 &&
+        c.max[0] >= keptMax[0] - 1e-3 && c.max[1] >= keptMax[1] - 1e-3 && c.max[2] >= keptMax[2] - 1e-3)
+      if (enclosing.length && enclosing.length < kept.length) {
+        for (const m of enclosing) {
+          droppedMeshes.add(m)
+          console.log(`[Herosaver exact] dropped enclosing mesh "${m.name}" as the wrapping cube`)
+        }
+      } else {
+        console.warn('[Herosaver exact] volume-gap candidates do not enclose the kept figure - keeping everything')
+      }
+    }
+  }
+
+  const meshDatas = []
+  for (const dm of directMeshes) {
+    if (droppedMeshes.has(dm)) continue
+    const entries = meshPaintIds(dm.name).map(paintEntry)
+    const pbr = entries[0] || null
+    if (dm.baked.uvs && !dm.rect) {
+      console.warn(`[Herosaver exact] no atlas rect for mesh "${dm.name}" - sampling the whole atlas untransformed`)
+    }
+    const primaryAlpha = pbr ? pbr.alpha : 1
+    const transparent = primaryAlpha < 0.999 || ['glass', 'gem', 'flame'].includes(pbr?.surface || '')
+    const hasEmissive = !!(emissiveUrl || pbr?.emissive)
+    // Emissive map texels already carry colour/intensity: strength 1.0.
+    // Scalar-only emissive keeps the stronger boost. hfEmissiveStrength
+    // mirrors the actual KHR value for plugin normalization.
+    const emissiveStrengthVal = emissiveUrl ? 1.0 : (hasEmissive ? 2.5 : undefined)
+    const transform = dm.rect || undefined
+
+    meshDatas.push({
+      name: dm.name,
+      positions: dm.baked.positions,
+      normals: dm.baked.normals,
+      uvs: dm.baked.uvs,
+      indices: dm.baked.indices,
+      material: {
+        name: dm.name,
+        image: colorUrl,
+        imageTransform: transform,
+        metallicRoughness: physicalUrl || undefined,
+        metallicRoughnessTransform: transform,
+        metallic: physicalUrl ? 1 : (pbr ? pbr.metallic : 0),
+        roughness: physicalUrl ? 1 : (pbr ? pbr.roughness : 0.6),
+        clearcoat: pbr?.clearcoat,
+        sheenFactor: pbr?.sheen,
+        alphaMode: transparent ? 'BLEND' : undefined,
+        occlusion: occlusionUrl || undefined,
+        occlusionTransform: transform,
+        extras: {
+          hfSurface: pbr?.surface || undefined,
+          hfAlpha: primaryAlpha < 0.999 ? +primaryAlpha.toFixed(3) : undefined,
+          hfEmissiveStrength: emissiveStrengthVal,
+          hfMeshName: dm.name,
+          hfPaintName: pbr?.name || undefined,
+          hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
+        },
+        emissive: emissiveUrl ? [1, 1, 1] : pbr?.emissive,
+        emissiveMap: emissiveUrl || undefined,
+        emissiveTransform: transform,
+        emissiveStrength: emissiveStrengthVal
+      }
+    })
+  }
+
+  console.log(`[Herosaver exact] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
+  saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver' })], { type: 'model/gltf-binary' }), `${base}_exact.glb`)
 }
 
 // pulls the colorBake atlases from the webgl renderer

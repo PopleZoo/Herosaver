@@ -89,18 +89,33 @@ class GlbBuilder {
     return this.texturesJson.length - 1
   }
 
+  // Texture info with optional KHR_texture_transform. Transform is
+  // [ox, oy, sx, sy] in the same UV value space as the authored TEXCOORDs
+  // (the exact exporter's uvPosScl rect, applied how HeroForge's shader
+  // applies it). No axis flip: our exported PNGs have v=0 at the top row,
+  // matching authored three.js UVs in this export chain.
+  texInfo (uri, transform) {
+    const info = { index: this.addTexture(uri) }
+    if (transform) {
+      const [ox, oy, sx, sy] = transform
+      this.extensionsUsed.add('KHR_texture_transform')
+      info.extensions = { KHR_texture_transform: { offset: [ox, oy], scale: [sx, sy] } }
+    }
+    return info
+  }
+
   // Material JSON for one group/material spec (shared by both exporters).
   // The texture already contains the group's colors when present, so
   // baseColorFactor stays white in that case (it would multiply in).
   makeMaterial (group) {
     const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
     if (group.image) {
-      material.pbrMetallicRoughness.baseColorTexture = { index: this.addTexture(group.image) }
+      material.pbrMetallicRoughness.baseColorTexture = this.texInfo(group.image, group.imageTransform)
     } else if (group.color) {
       material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
     }
     if (group.metallicRoughness) {
-      material.pbrMetallicRoughness.metallicRoughnessTexture = { index: this.addTexture(group.metallicRoughness) }
+      material.pbrMetallicRoughness.metallicRoughnessTexture = this.texInfo(group.metallicRoughness, group.metallicRoughnessTransform)
       material.pbrMetallicRoughness.metallicFactor = 1
       material.pbrMetallicRoughness.roughnessFactor = 1
     }
@@ -128,7 +143,8 @@ class GlbBuilder {
       this.extensionsUsed.add('KHR_materials_clearcoat')
     }
     if (group.extras) material.extras = group.extras
-    if (group.occlusion) material.occlusionTexture = { index: this.addTexture(group.occlusion) }
+    if (group.occlusion) material.occlusionTexture = this.texInfo(group.occlusion, group.occlusionTransform)
+    if (group.alphaMode) material.alphaMode = group.alphaMode
     if (group.alpha !== undefined && group.alpha < 0.999) {
       // Only the alpha component is ours: the RGB factor may already carry a
       // tint (or stay white over a base color texture).
@@ -138,7 +154,7 @@ class GlbBuilder {
       material.alphaMode = 'BLEND'
     }
     if (group.emissiveMap) {
-      material.emissiveTexture = { index: this.addTexture(group.emissiveMap) }
+      material.emissiveTexture = this.texInfo(group.emissiveMap, group.emissiveTransform)
       material.emissiveFactor = group.emissive || [1, 1, 1]
       if (group.emissiveStrength) {
         material.extensions = material.extensions || {}

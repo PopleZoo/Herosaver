@@ -226,7 +226,8 @@ const bakeSkinnedNormal = (() => {
 // preserved. No subdivision and no triangle-soup expansion: shared vertices
 // stay shared, so authored normals and UV seams survive. The caller must
 // have updated world matrices (character.updateMatrixWorld(true)) first.
-export const bakeDirectGeometry = (mesh, mirroredPose) => {
+// processTransform=false keeps raw world space (exact exporter: no rotX90/scale10).
+export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true } = {}) => {
   const geometry = mesh.geometry
   const posAttr = geometry.getAttribute('position')
   const normalAttr = geometry.getAttribute('normal')
@@ -252,7 +253,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
       vertex = new Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i))
         .applyMatrix4(mesh.matrixWorld)
     }
-    vertex.applyMatrix4(mTransform)
+    if (processTransform) vertex.applyMatrix4(mTransform)
     positions[i * 3] = vertex.x; positions[i * 3 + 1] = vertex.y; positions[i * 3 + 2] = vertex.z
 
     if (normalAttr) {
@@ -263,7 +264,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
         normal = new Vector3(normalAttr.getX(i), normalAttr.getY(i), normalAttr.getZ(i))
           .transformDirection(mesh.matrixWorld)
       }
-      normal.transformDirection(mTransform)
+      if (processTransform) normal.transformDirection(mTransform)
       normals[i * 3] = normal.x; normals[i * 3 + 1] = normal.y; normals[i * 3 + 2] = normal.z
     }
   }
