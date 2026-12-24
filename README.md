@@ -34,19 +34,4 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 
 The GLB export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
 
-## Blender add-on (Herosaver Plugin)
-
-HeroForge's preview look comes from a custom real-time shader that glTF cannot carry, so the exporter and the add-on split the work: the userscript ships everything the data can express (geometry, atlas UVs, per-paint materials, metallic/roughness/sheen, emission, alpha for glass/gems/flames, occlusion, surface family) and [`tools/herosaver_plugin.py`](tools/herosaver_plugin.py) rebuilds HeroForge's actual shading model in Blender:
-
-- two-tone cel banding with HeroForge's own constants (terminator at 0.05, ambient floor from celAmbient 0.2 × environment light, 3% desaturation),
-- a specular band scaled by metallic and the surface family (`hfSurface` from the GLB's material extras),
-- sheen rim, emission and alpha kept from the GLB,
-- HeroForge-style bloom in the compositor.
-
-Install: **Edit → Preferences → Add-ons → dropdown (top right) → Install from Disk...**, pick `tools/herosaver_plugin.py`, then enable **Herosaver Plugin**.
-
-Workflow:
-
-1. Export with **Save GLB (materials)** and import the file in Blender (File → Import → glTF).
-2. 3D viewport sidebar (`N`) → **Herosaver** tab → **Apply HeroForge Look**: swaps each used material for an editable "HeroForge Look" node group. The band is computed from the surface normal against a key-light direction (seeded from the scene's sun lamp), so a bright HDRI world does not wash the cel bands out.
-3. **Setup HeroForge Bloom**: adds the bloom/glare pass to the compositor, so renders (`F12`) get HeroForge's bloom on glowing parts - the viewport preview is unchanged.
+A verbatim variant is available from the dev console as `saveGlbExact()`: it serializes the preview scene as-is (shared atlases sampled via `KHR_texture_transform`, no crops or paint splitting) and downloads a `*_exact.glb`.

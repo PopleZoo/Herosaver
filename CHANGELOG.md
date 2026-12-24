@@ -10,6 +10,9 @@ All notable changes to this project are documented in this file.
 - Direct GLB fidelity pass: meshes spanning multiple paints (e.g. glass pane + metal frame) now split into per-paint primitives by colour-matched triangles; cube-shell drop requires enclosing the figure; atlas rects are validated (flat-colour fallback instead of whole-atlas squeeze), UVs get a half-texel inset with clamp sampling, emissive strength is 0.6 when an emissive map is present (2.5 scalar-only), occlusion ships R only, and all-black colour crops (base disc) fall back to a non-atlas shader texture uniform when one exists.
 - `saveGlbExact()` console export: serializes the preview scene verbatim — original index buffers/UVs, skin/morph-baked pose only (no process transform/scale), shared baked atlases sampled via each mesh's `uvPosScl` rect as KHR_texture_transform, one material per mesh.
 
+### Removed
+- The Blender add-on (`tools/herosaver_plugin.py` — the "HeroForge Look" cel shader group and bloom setup). GLB exports are self-contained standard glTF materials now; the `hfSurface`/`hfMeshName` extras remain in the files for external tools.
+
 ### Added
 - `herosaver-documenter.user.js`: a standalone debug userscript that walks the
   HeroForge object graph (CK, HF, scene or window) and downloads it as JSON, so

@@ -1182,7 +1182,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
           sheenFactor: pbr.sheen,
           alpha: pbr.alpha,
           occlusion: occlusionUrl || undefined,
-          // Consumed by the Blender add-on (glTF extras become material
+          // Carried for external tools (glTF extras become material
           // custom properties on import): surface family, alpha, glow
           // strength, source mesh name, paint name and atlas rect.
           extras: {
