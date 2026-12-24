@@ -437,7 +437,8 @@ const collectTriangles = group => {
 
   // Smooth per-corner normals: area-weighted average of the face normals
   // around each vertex position (within the same part), limited to faces
-  // within ~75 degrees so hard edges stay hard. The triangulated soup
+  // within ~40 degrees so creases (knuckles, eyelids, lips, nose) stay
+  // sharp - a wider cone inflates extremities into sausage shapes. The triangulated soup
   // otherwise loses the source vertex normals (they are stale after the
   // skin bake), and flat face normals make the model render as coarse
   // facets in Blender even where the geometry is dense.
@@ -457,7 +458,7 @@ const collectTriangles = group => {
       let nx = 0; let ny = 0; let nz = 0
       for (const ti of list) {
         const o = triangles[ti]
-        if (o.normal[0] * t.normal[0] + o.normal[1] * t.normal[1] + o.normal[2] * t.normal[2] <= 0.25) continue
+        if (o.normal[0] * t.normal[0] + o.normal[1] * t.normal[1] + o.normal[2] * t.normal[2] <= 0.766) continue
         nx += o.cross[0]; ny += o.cross[1]; nz += o.cross[2]
       }
       const len = Math.hypot(nx, ny, nz)

@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (3, 4, 0),
+    'version': (3, 5, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
     'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
@@ -45,7 +45,7 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 18
+GROUP_VERSION = 19
 GROUP_REQUIRED_INPUTS = {
     'Base Color', 'Metallic', 'Roughness', 'Sheen', 'Alpha',
     'Emission Color', 'Emission Strength', 'Ambient', 'Fade', 'Specular',
@@ -53,9 +53,18 @@ GROUP_REQUIRED_INPUTS = {
 }
 
 # HeroForge's look constants (from their shipped settings).
-CEL_AMBIENT = 0.25  # celAmbient 0.2 x environment light - lifted slightly to match soft reference shading
+# Tuned against hf_target.png: a high ambient floor + capped lit level keeps
+# the shadow side soft instead of crushed black (the stock 0.25 made the
+# preview far more contrasty than HeroForge's bright environment-lit look).
+CEL_AMBIENT = 0.7  # celAmbient 0.2 x environment light, lifted to HeroForge's soft preview level
 CEL_FADE = 0.05
-CEL_DESAT = 0.03
+CEL_DESAT = 0.22
+# Lit-band ceiling (the level node mixes Ambient -> LIT_LEVEL across the band).
+LIT_LEVEL = 0.85
+# Saturation applied after the bands (HeroForge keeps colours muted).
+VIVID_SAT = 0.9
+# Skin shadow floor is scaled by this: pale skin at full ambient washes out.
+SKIN_AMBIENT = 0.65
 
 # Polished-metal response: the base color is darkened so the specular band
 # reads as a highlight instead of blending into a matte albedo.
@@ -64,11 +73,15 @@ METAL_BASE = 0.55
 # catches boxy parts, the reference shows bright edges on the hammer frame).
 METAL_EDGE = 0.35
 
-# The glow is pushed past the tonemap and the bloom threshold so the halo
-# around glowing parts is wide and soft, like the HeroForge preview. This
-# multiplies the exporter's KHR emissive strength (2.5), so keep it near 1:
-# at 4.0 the two stacked to a 16x blowout that washed glowing parts white.
-GLOW_BOOST = 1.25
+# Emission is normalized in apply_to_material to EMISSION_TARGET total
+# (the importer already applied the exporter's KHR strength - 4 in older
+# GLBs, 2.5 in newer ones - and stacking another boost blew glow out to
+# flat neon). The target sits just above the bloom threshold so glow halos
+# softly without clipping to mint-white under the tonemap.
+EMISSION_TARGET = 0.88
+GLOW_BOOST = 1.0
+GLOW_SAT = 1.4
+GLOW_HUE = 0.46
 
 # Glow spill: the shader output is pure emission, so scene lights never tint
 # the body. A proximity tint computed from the glow light's position brings
@@ -85,13 +98,15 @@ GLASS_ALPHA = 0.6
 GLASS_TINT = (0.3, 0.4, 0.28)
 
 # Key-light direction (towards the light) when the scene has no sun lamp.
-DEFAULT_LIGHT_DIR = (0.39, 0.49, 0.78)
+# Tuned to hf_target.png: from the hammer side and slightly above, so
+# front-facing planes sit in the ambient band like the HeroForge preview.
+DEFAULT_LIGHT_DIR = (-0.052, 0.883, 0.467)
 
 # Per-surface tweaks, keyed by the surface family. The exporter writes the
 # family into the material's glTF extras (hfSurface), which Blender imports as
 # a material custom property.
 SURFACE_SPEC = {
-    'metal': 0.9,
+    'metal': 0.35,
     'gem': 1.0,
     'glass': 1.0,
     'eye': 0.4,
@@ -272,7 +287,7 @@ def build_group():
 
     # light level = mix(ambient, 1, band)  (HeroForge's floor under the band)
     level = node('ShaderNodeMixRGB', -650, 300, blend_type='MIX')
-    level.inputs['Color2'].default_value = (1, 1, 1, 1)
+    level.inputs['Color2'].default_value = (LIT_LEVEL, LIT_LEVEL, LIT_LEVEL, 1)
     links.new(band.outputs['Result'], level.inputs['Fac'])
     links.new(group_in.outputs['Ambient'], level.inputs['Color1'])
 
@@ -437,7 +452,7 @@ def build_group():
     # Saturation boost: the tonemap compresses paint colors, HeroForge's
     # preview keeps them vivid.
     vivid = node('ShaderNodeHueSaturation', 130, 100)
-    vivid.inputs['Saturation'].default_value = 1.1
+    vivid.inputs['Saturation'].default_value = VIVID_SAT
     links.new(edge_add.outputs['Color'], vivid.inputs['Color'])
 
     toon = node('ShaderNodeEmission', 250, 100)
@@ -446,10 +461,10 @@ def build_group():
     # AgX desaturates bright emission heavily, so the glow color is pushed a
     # little before it hits the tonemap - HeroForge's glow stays saturated.
     glow_sat = node('ShaderNodeHueSaturation', 0, -250)
-    glow_sat.inputs['Saturation'].default_value = 1.3
+    glow_sat.inputs['Saturation'].default_value = GLOW_SAT
     # The exported glow is cyan-ish; the reference glow is green, so the hue
     # is rotated slightly toward green.
-    glow_sat.inputs['Hue'].default_value = 0.45
+    glow_sat.inputs['Hue'].default_value = GLOW_HUE
     links.new(group_in.outputs['Emission Color'], glow_sat.inputs['Color'])
 
     glow = node('ShaderNodeEmission', 250, -200)
@@ -686,6 +701,20 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
             and neutral_emission(emission_color[1])):
         feeds['Emission Strength'] = (None, 0.0)
 
+    # Normalize total emission: the importer already folded the exporter's
+    # KHR strength into this value (4 in older GLBs, 2.5 in newer), so
+    # divide it back out via hfEmissiveStrength and retarget to a constant.
+    link, value = feeds['Emission Strength']
+    if link is None and value:
+        hf_strength = mat.get('hfEmissiveStrength')
+        try:
+            hf_strength = float(hf_strength) if hf_strength is not None else None
+        except (TypeError, ValueError):
+            hf_strength = None
+        feeds['Emission Strength'] = (None, value / hf_strength * EMISSION_TARGET if hf_strength else value * EMISSION_TARGET)
+
+    ambient = CEL_AMBIENT * (SKIN_AMBIENT if surface_of(mat) == 'skin' else 1.0)
+
     existing = next((n for n in tree.nodes if n.type == 'GROUP' and n.node_tree == group), None)
 
     # Glass: the paint's own alpha decides. The hammer's plate is tagged
@@ -696,7 +725,7 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
     if existing:
         # Already painted: refresh the look settings (the group may have been
         # rebuilt with new inputs since it was applied).
-        set_group_input(existing, 'Ambient', CEL_AMBIENT)
+        set_group_input(existing, 'Ambient', ambient)
         set_group_input(existing, 'Fade', CEL_FADE)
         set_group_input(existing, 'Specular', SURFACE_SPEC.get(surface_of(mat), 0.1))
         set_group_input(existing, 'Metal', 1.0 if surface_of(mat) == 'metal' else 0.0)
@@ -720,7 +749,7 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
 
     sync_inputs(tree, group_node, feeds)
 
-    set_group_input(group_node, 'Ambient', CEL_AMBIENT)
+    set_group_input(group_node, 'Ambient', ambient)
     set_group_input(group_node, 'Fade', CEL_FADE)
     set_group_input(group_node, 'Specular', SURFACE_SPEC.get(surface_of(mat), 0.1))
     set_group_input(group_node, 'Metal', 1.0 if surface_of(mat) == 'metal' else 0.0)
@@ -813,6 +842,9 @@ def show_material_preview():
 def use_hf_view_transform():
     """HeroForge's preview is vivid - AgX mutes the paint colors badly."""
     settings = bpy.context.scene.view_settings
+    # HeroForge's preview exposure is brighter than Blender's default; the
+    # lift also softens the cel contrast together with CEL_AMBIENT/LIT_LEVEL.
+    settings.exposure = 0.6
     for name in ('Khronos PBR Neutral', 'Filmic', 'Standard'):
         try:
             settings.view_transform = name
@@ -870,7 +902,7 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.9, size=7.0, strength=0.7):
+def setup_bloom(threshold=0.55, size=7.0, strength=0.55):
     """Bloom pass matching HeroForge's post (renders only).
 
     HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
