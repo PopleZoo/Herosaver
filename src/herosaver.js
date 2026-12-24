@@ -702,6 +702,40 @@ const canvasIsBlack = el => {
   return true
 }
 
+// Decode an all-black-RGB crop whose design lives in the alpha channel
+// (the base disc: grey top + black Greek-key strokes encoded as alpha
+// islands on transparent ground). Rebuilds it as opaque grey x alpha —
+// dark disc with black pattern, matching the preview construction.
+// Returns a PNG data URL, or null when alpha has no meaningful pattern.
+const decodeAlphaPatternCrop = el => {
+  if (!el) return null
+  const ctx = el.getContext('2d')
+  const image = ctx.getImageData(0, 0, el.width, el.height)
+  const data = image.data
+  let alphaMin = 255
+  let alphaMax = 0
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < alphaMin) alphaMin = data[i]
+    if (data[i] > alphaMax) alphaMax = data[i]
+  }
+  if (alphaMax - alphaMin < 16) return null
+  const out = document.createElement('canvas')
+  out.width = el.width
+  out.height = el.height
+  const octx = out.getContext('2d')
+  const oimg = octx.createImageData(el.width, el.height)
+  const od = oimg.data
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3] / 255
+    od[i] = Math.round(56 * a)
+    od[i + 1] = Math.round(56 * a)
+    od[i + 2] = Math.round(62 * a)
+    od[i + 3] = 255
+  }
+  octx.putImageData(oimg, 0, 0)
+  return out.toDataURL('image/png')
+}
+
 // An emissive crop is usable when it contains actual glow texels: not
 // all-black, and not >80% near-white (an empty/cleared emissive rect reads
 // as background white — attaching it would glow the whole part white).
@@ -1277,8 +1311,14 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     // sampling something else for this mesh — try its texture uniforms,
     // then the flat paint colour below.
     if (colorEl && canvasIsBlack(colorEl)) {
-      console.warn(`[Herosaver] mesh "${dm.name}" colour crop is all black - trying shader texture uniforms / flat colour`)
-      colorUrl = altTextureDataUrl(dm.mesh)
+      const decoded = decodeAlphaPatternCrop(colorEl)
+      if (decoded) {
+        console.warn(`[Herosaver] mesh "${dm.name}" colour crop is black with alpha pattern - decoding as grey x alpha`)
+        colorUrl = decoded
+      } else {
+        console.warn(`[Herosaver] mesh "${dm.name}" colour crop is all black - trying shader texture uniforms / flat colour`)
+        colorUrl = altTextureDataUrl(dm.mesh)
+      }
     } else if (!colorEl) {
       colorUrl = altTextureDataUrl(dm.mesh)
     }
@@ -1541,8 +1581,14 @@ window.saveGlbExact = async () => {
     if (dm.rect) {
       const rectEl = cropCanvas(canvas, dm.rect, 'color')
       if (rectEl && canvasIsBlack(rectEl)) {
-        const alt = altTextureDataUrl(dm.mesh)
-        if (alt) { baseImage = alt; baseTransform = undefined } else { baseImage = null }
+        const decoded = decodeAlphaPatternCrop(rectEl)
+        if (decoded) {
+          baseImage = decoded
+          baseTransform = undefined
+        } else {
+          const alt = altTextureDataUrl(dm.mesh)
+          if (alt) { baseImage = alt; baseTransform = undefined } else { baseImage = null }
+        }
       }
     }
     let flatColor = null
