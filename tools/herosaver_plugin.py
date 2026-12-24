@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (3, 2, 0),
+    'version': (3, 3, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
     'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
@@ -45,7 +45,12 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 12
+GROUP_VERSION = 13
+GROUP_REQUIRED_INPUTS = {
+    'Base Color', 'Metallic', 'Roughness', 'Sheen', 'Alpha',
+    'Emission Color', 'Emission Strength', 'Ambient', 'Fade', 'Specular',
+    'Metal', 'Light Direction', 'Glow Position', 'Glow Color', 'Glass'
+}
 
 # HeroForge's look constants (from their shipped settings).
 CEL_AMBIENT = 0.65  # celAmbient 0.2 x environment light - lifted to match the soft reference shading
@@ -190,7 +195,9 @@ def paint_alpha(mat):
 def build_group():
     group = bpy.data.node_groups.get(GROUP_NAME)
     if group:
-        if group.get('hfVersion') == GROUP_VERSION:
+        group_input = next((n for n in group.nodes if n.type == 'GROUP_INPUT'), None)
+        available_inputs = {socket.name for socket in group_input.outputs} if group_input else set()
+        if group.get('hfVersion') == GROUP_VERSION and GROUP_REQUIRED_INPUTS.issubset(available_inputs):
             return group
         # Older version of the group. It is still referenced by group nodes
         # in user materials, and mutating its sockets would break their
@@ -637,6 +644,13 @@ def sync_inputs(tree, target, feeds):
                 pass
 
 
+def set_group_input(node, name, value):
+    """Set an exposed control when present; legacy groups may lack newer sockets."""
+    socket = node.inputs.get(name)
+    if socket is not None:
+        socket.default_value = value
+
+
 def neutral_emission(color):
     """A near-gray emission color is importer noise, not glow.
 
@@ -680,15 +694,14 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
     if existing:
         # Already painted: refresh the look settings (the group may have been
         # rebuilt with new inputs since it was applied).
-        existing.inputs['Ambient'].default_value = CEL_AMBIENT
-        existing.inputs['Fade'].default_value = CEL_FADE
-        existing.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
-        if 'Metal' in existing.inputs:
-            existing.inputs['Metal'].default_value = 1.0 if surface_of(mat) == 'metal' else 0.0
-        existing.inputs['Light Direction'].default_value = light_dir
-        existing.inputs['Glow Position'].default_value = glow_pos
-        existing.inputs['Glow Color'].default_value = glow_color
-        existing.inputs['Glass'].default_value = glass_amount
+        set_group_input(existing, 'Ambient', CEL_AMBIENT)
+        set_group_input(existing, 'Fade', CEL_FADE)
+        set_group_input(existing, 'Specular', SURFACE_SPEC.get(surface_of(mat), 0.1))
+        set_group_input(existing, 'Metal', 1.0 if surface_of(mat) == 'metal' else 0.0)
+        set_group_input(existing, 'Light Direction', light_dir)
+        set_group_input(existing, 'Glow Position', glow_pos)
+        set_group_input(existing, 'Glow Color', glow_color)
+        set_group_input(existing, 'Glass', glass_amount)
         # Repair links and values severed by the older in-place rebuild, and
         # reconnect the output to the material if needed.
         sync_inputs(tree, existing, feeds)
@@ -705,15 +718,14 @@ def apply_to_material(mat, group, light_dir=DEFAULT_LIGHT_DIR,
 
     sync_inputs(tree, group_node, feeds)
 
-    group_node.inputs['Ambient'].default_value = CEL_AMBIENT
-    group_node.inputs['Fade'].default_value = CEL_FADE
-    group_node.inputs['Specular'].default_value = SURFACE_SPEC.get(surface_of(mat), 0.1)
-    if 'Metal' in group_node.inputs:
-        group_node.inputs['Metal'].default_value = 1.0 if surface_of(mat) == 'metal' else 0.0
-    group_node.inputs['Light Direction'].default_value = light_dir
-    group_node.inputs['Glow Position'].default_value = glow_pos
-    group_node.inputs['Glow Color'].default_value = glow_color
-    group_node.inputs['Glass'].default_value = glass_amount
+    set_group_input(group_node, 'Ambient', CEL_AMBIENT)
+    set_group_input(group_node, 'Fade', CEL_FADE)
+    set_group_input(group_node, 'Specular', SURFACE_SPEC.get(surface_of(mat), 0.1))
+    set_group_input(group_node, 'Metal', 1.0 if surface_of(mat) == 'metal' else 0.0)
+    set_group_input(group_node, 'Light Direction', light_dir)
+    set_group_input(group_node, 'Glow Position', glow_pos)
+    set_group_input(group_node, 'Glow Color', glow_color)
+    set_group_input(group_node, 'Glass', glass_amount)
 
     for link in list(tree.links):
         if link.to_node == output and link.to_socket.name == 'Surface':
