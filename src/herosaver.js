@@ -1132,15 +1132,6 @@ window.saveGlbExact = async () => {
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
 
-  const wholeCanvasIsBlack = el => {
-    if (!el) return true
-    const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i] > 8 || data[i + 1] > 8 || data[i + 2] > 8) return false
-    }
-    return true
-  }
-
   // Shared atlas textures (whole canvases). Physical is repacked once for
   // glTF channel conventions (HF: R=roughness, G=metalness).
   const colorUrl = canvas.toDataURL('image/png')
@@ -1164,7 +1155,6 @@ window.saveGlbExact = async () => {
     pctx.putImageData(image, 0, 0)
     physicalUrl = pc.toDataURL('image/png')
   }
-  const emissiveUrl = emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas) ? emissiveCanvas.toDataURL('image/png') : null
   const occlusionUrl = occlusionCanvas ? occlusionCanvas.toDataURL('image/png') : null
 
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
@@ -1240,17 +1230,20 @@ window.saveGlbExact = async () => {
     }
     const primaryAlpha = pbr ? pbr.alpha : 1
     const transform = dm.rect || undefined
-    // Per-mesh emissive test: only attach the shared emissive atlas when
-    // this mesh's rect actually contains glow; otherwise scalar emissive
-    // (paint colour) applies, matching how the preview shader treats it.
-    const emissiveEl = dm.rect ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    const emissiveMapUrl = emissiveCropUsable(emissiveEl) ? emissiveUrl : null
-    // Preview shader: totalEmissiveRadiance = SrgbToLinear(texel) — no
-    // paint tint, no gain. Factor is white, strength 1.0.
-    const emissiveFactor = [1, 1, 1]
-    // No scalar fallback: a whole-mesh scalar emissive would glow paints
-    // that are only emissive in zones. Map-only, at authored intensity.
-    const emissiveStrengthVal = emissiveMapUrl ? 1.0 : undefined
+    // Per-mesh emissive (direct exporter's recipe, which read better in
+    // Blender): normalized rect crop (dim bake masks boosted per-crop so
+    // veins/tentacles register), tinted by the strongest paint emissive on
+    // this mesh; scalar fallback only when no usable glow texels exist.
+    const emissiveEl = dm.rect ? cropCanvas(emissiveCanvas, dm.rect, 'emissive', false, true) : null
+    const emissiveMapUrl = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true) : null
+    let emissiveFactor = [1, 1, 1]
+    let bestLum = -1
+    for (const e of entries) {
+      if (!e.emissive) continue
+      const lum = Math.max(...e.emissive)
+      if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
+    }
+    const emissiveStrengthVal = emissiveMapUrl ? 3.0 : (bestLum >= 0 ? 1.0 : undefined)
     // Base image: shared atlas via transform when a rect exists; a black
     // rect falls back to a shader texture uniform, then flat paint colour.
     let baseImage = dm.rect ? colorUrl : null
@@ -1308,9 +1301,8 @@ window.saveGlbExact = async () => {
           hfPaintName: pbr?.name || undefined,
           hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
         },
-        emissive: emissiveMapUrl ? emissiveFactor : undefined,
+        emissive: emissiveStrengthVal ? emissiveFactor : undefined,
         emissiveMap: emissiveMapUrl || undefined,
-        emissiveTransform: transform,
         emissiveStrength: emissiveStrengthVal
       }
     })
