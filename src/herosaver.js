@@ -643,11 +643,11 @@ const dropCubeShells = directMeshes => {
 // cached per source canvas (WeakMap) + rect + label: many parts share
 // rects, and the GLB builder also dedupes identical data URIs.
 const cropCache = new WeakMap()
-const cropCanvas = (src, rect, label, repackPhysical = false) => {
+const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false) => {
   if (!src || !rect) return null
   let perSrc = cropCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropCache.set(src, perSrc) }
-  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' : '')
+  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' : '') + (normalizeEmissive ? '|norm' : '')
   if (perSrc.has(key)) return perSrc.get(key)
   const [ox, oy, sx, sy] = rect
   // Canvas rows run v=0 at the top for read-back atlases (see
@@ -678,17 +678,22 @@ const cropCanvas = (src, rect, label, repackPhysical = false) => {
     }
     ctx.putImageData(image, 0, 0)
   }
+  if (normalizeEmissive) {
+    // Emissive bake texels are dim masks (veins ~8-30/255): normalize the
+    // crop's p99 to full range (capped) so glow overlays actually show.
+    applyGain(out, emissiveGainFor(out, 16))
+  }
   perSrc.set(key, out)
   return out
 }
 
 const cropUrlCache = new WeakMap()
-const cropUrl = (src, rect, label, repackPhysical = false) => {
-  const el = cropCanvas(src, rect, label, repackPhysical)
+const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false) => {
+  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive)
   if (!el) return null
   let perSrc = cropUrlCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropUrlCache.set(src, perSrc) }
-  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' : '')
+  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' : '') + (normalizeEmissive ? '|norm' : '')
   if (!perSrc.has(key)) perSrc.set(key, el.toDataURL('image/png'))
   return perSrc.get(key)
 }
@@ -700,6 +705,32 @@ const canvasIsBlack = el => {
     if (data[k] > 8 || data[k + 1] > 8 || data[k + 2] > 8) return false
   }
   return true
+}
+
+// Gain that lifts an emissive canvas's p99 (max-channel) to full range,
+// capped. Emissive bake texels are dim masks (veins p90 ~30/255).
+const emissiveGainFor = (el, cap) => {
+  if (!el) return 1
+  const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
+  const vals = []
+  for (let k = 0; k < data.length; k += 16) vals.push(Math.max(data[k], data[k + 1], data[k + 2]))
+  if (!vals.length) return 1
+  vals.sort((a, b) => a - b)
+  const p99 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.99))] || 0
+  return p99 > 0 ? Math.min(cap, 255 / p99) : 1
+}
+
+const applyGain = (el, gain) => {
+  if (!el || gain <= 1) return
+  const ctx = el.getContext('2d')
+  const image = ctx.getImageData(0, 0, el.width, el.height)
+  const data = image.data
+  for (let k = 0; k < data.length; k += 4) {
+    data[k] = Math.min(255, data[k] * gain)
+    data[k + 1] = Math.min(255, data[k + 1] * gain)
+    data[k + 2] = Math.min(255, data[k + 2] * gain)
+  }
+  ctx.putImageData(image, 0, 0)
 }
 
 // Decode an all-black-RGB crop whose design lives in the alpha channel
@@ -1324,8 +1355,8 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
     const baseUrl = colorUrl
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
-    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
+    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive', false, true) : null
+    const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
 
     // Half-texel UV inset + clamp for cropped textures: HeroForge UVs can
@@ -1372,7 +1403,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       // strength low there (2.5 blew pale masks to white slabs). Scalar-only
       // emissive keeps the stronger boost. hfEmissiveStrength mirrors the
       // actual KHR value so the plugin's normalization stays correct.
-      const emissiveStrengthVal = emissiveMap ? 0.6 : (hasEmissive ? 1.0 : undefined)
+      const emissiveStrengthVal = emissiveMap ? 3.0 : (hasEmissive ? 1.0 : undefined)
 
       // Fallback flat colour (linearised paint stop) when there is no
       // usable colour texture.
@@ -1482,7 +1513,17 @@ window.saveGlbExact = async () => {
     pctx.putImageData(image, 0, 0)
     physicalUrl = pc.toDataURL('image/png')
   }
-  const emissiveUrl = emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas) ? emissiveCanvas.toDataURL('image/png') : null
+  let emissiveUrl = null
+  if (emissiveCanvas && !wholeCanvasIsBlack(emissiveCanvas)) {
+    // Global gain (capped x4) so dim emissive masks register in Blender;
+    // per-mesh crops in the direct exporter normalize individually.
+    const ne = document.createElement('canvas')
+    ne.width = emissiveCanvas.width
+    ne.height = emissiveCanvas.height
+    ne.getContext('2d').drawImage(emissiveCanvas, 0, 0)
+    applyGain(ne, emissiveGainFor(ne, 4))
+    emissiveUrl = ne.toDataURL('image/png')
+  }
   const occlusionUrl = occlusionCanvas ? occlusionCanvas.toDataURL('image/png') : null
 
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
@@ -1573,7 +1614,7 @@ window.saveGlbExact = async () => {
     }
     // No scalar fallback: a whole-mesh scalar emissive would glow paints
     // that are only emissive in zones. Map-only, at authored intensity.
-    const emissiveStrengthVal = emissiveMapUrl ? 1.0 : undefined
+    const emissiveStrengthVal = emissiveMapUrl ? 3.0 : undefined
     // Base image: shared atlas via transform when a rect exists; a black
     // rect falls back to a shader texture uniform, then flat paint colour.
     let baseImage = dm.rect ? colorUrl : null
