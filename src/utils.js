@@ -220,14 +220,13 @@ const bakeSkinnedNormal = (() => {
   }
 })()
 
-// Bake one mesh for the direct GLB exporter: skinned/morphed positions and
-// normals in the same processed space process() uses (world space, rotated
-// +90deg about X, scaled x10), with the original index buffer and UVs
+// Bake one mesh for the exact GLB exporter: skinned/morphed positions and
+// normals in raw three.js world space (Y-up, scene units), with the
+// original index buffer and UVs
 // preserved. No subdivision and no triangle-soup expansion: shared vertices
 // stay shared, so authored normals and UV seams survive. The caller must
 // have updated world matrices (character.updateMatrixWorld(true)) first.
-// processTransform=false keeps raw world space (exact exporter: no rotX90/scale10).
-export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true } = {}) => {
+export const bakeDirectGeometry = (mesh, mirroredPose) => {
   const geometry = mesh.geometry
   const posAttr = geometry.getAttribute('position')
   const normalAttr = geometry.getAttribute('normal')
@@ -236,11 +235,6 @@ export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true
 
   const isSkinned = mesh.isSkinnedMesh ||
     (mesh.skeleton && mesh.skeleton.bones && mesh.skeleton.bones.length > 0)
-
-  const mTransform = new Matrix4().multiplyMatrices(
-    new Matrix4().makeScale(10, 10, 10),
-    new Matrix4().makeRotationX(90 * Math.PI / 180)
-  )
 
   const positions = new Float32Array(count * 3)
   const normals = normalAttr ? new Float32Array(count * 3) : null
@@ -253,7 +247,6 @@ export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true
       vertex = new Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i))
         .applyMatrix4(mesh.matrixWorld)
     }
-    if (processTransform) vertex.applyMatrix4(mTransform)
     positions[i * 3] = vertex.x; positions[i * 3 + 1] = vertex.y; positions[i * 3 + 2] = vertex.z
 
     if (normalAttr) {
@@ -264,7 +257,6 @@ export const bakeDirectGeometry = (mesh, mirroredPose, { processTransform = true
         normal = new Vector3(normalAttr.getX(i), normalAttr.getY(i), normalAttr.getZ(i))
           .transformDirection(mesh.matrixWorld)
       }
-      if (processTransform) normal.transformDirection(mTransform)
       normals[i * 3] = normal.x; normals[i * 3 + 1] = normal.y; normals[i * 3 + 2] = normal.z
     }
   }

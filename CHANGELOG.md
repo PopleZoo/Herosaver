@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file.
 
 ### Removed
 - The Blender add-on (`tools/herosaver_plugin.py` — the "HeroForge Look" cel shader group and bloom setup). GLB exports are self-contained standard glTF materials now; the `hfSurface`/`hfMeshName` extras remain in the files for external tools.
+- The direct GLB exporter (`saveGlbByFamily`: per-paint split primitives with cropped atlas textures). The exact exporter is now the only GLB path; the legacy triangle-soup GLB writer was removed with it. STL export is unchanged.
 
 ### Added
 - `herosaver-documenter.user.js`: a standalone debug userscript that walks the

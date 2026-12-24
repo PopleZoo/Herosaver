@@ -1,27 +1,18 @@
-// Minimal GLB (binary glTF 2.0) writer with two entry points:
-//
-//   exportGLBFromTriangles(triangles, opts)
-//     Legacy triangle-soup path. Input is the triangle list produced by
-//     collectTriangles() in herosaver.js:
-//       { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3],
-//         normal: [x, y, z], normals?: [[x, y, z] x3] }
-//     Corners sharing position + UV + normal are welded into indexed
-//     vertices. Smooth per-corner normals (when provided) weld across
-//     faces; hard edges and UV seams still split.
+// Minimal GLB (binary glTF 2.0) writer.
 //
 //   exportDirectGLB(meshes, opts)
-//     Direct path: one primitive per source mesh with its original index
-//     buffer preserved (no welding, no soup expansion).
-//       { name, positions, normals, uvs?, indices, material }
-//     positions/normals are in the exporter's processed Z-up space and are
-//     converted to glTF Y-up here. `material` is a material spec in the
-//     same shape as the groups below (image/metallicRoughness/occlusion/
-//     emissiveMap are PNG data URIs, plus scalar PBR fields and extras).
+//     One primitive per source mesh with its original index buffer
+//     preserved (no welding, no soup expansion).
+//       { name, positions, normals, tangents?, uvs?, indices, material }
+//     positions/normals/tangents are in three.js world space (Y-up) when
+//     `rawYUp` is set (exact exporter), or in processed Z-up space
+//     (converted to glTF Y-up here) otherwise. `material` is a material
+//     spec (image/metallicRoughness/occlusion/emissiveMap/normalMap are
+//     PNG data URIs, plus scalar PBR fields, per-texture transforms and
+//     extras).
 //
-// In the material-group modes, every triangle's `material` picks its group;
-// each group becomes its own primitive (one Blender material slot per
-// color). Textures are embedded as PNG data URIs, so the exported .glb is
-// a single file. Identical data URIs are only embedded once.
+// Textures are embedded as PNG data URIs, so the exported .glb is a single
+// file. Identical data URIs are only embedded once.
 
 const GLB_MAGIC = 0x46546c67 // 'glTF'
 const JSON_CHUNK = 0x4e4f534a
@@ -33,7 +24,6 @@ const ARRAY_BUFFER = 34962
 const ELEMENT_ARRAY_BUFFER = 34963
 
 const align4 = n => (n + 3) & ~3
-const vecKey = v => v[0].toFixed(5) + ',' + v[1].toFixed(5) + ',' + v[2].toFixed(5)
 const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }
 
 // The export pipeline works Z-up (rotated for printing), glTF is Y-up.
@@ -224,98 +214,6 @@ class GlbBuilder {
 
     return out.buffer
   }
-}
-
-export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
-  // Fallback only: smooth per-corner normals from collectTriangles are
-  // preferred (flat face normals render as coarse facets on dense parts).
-  const flatNormal = normal => {
-    const n = normal || [0, 1, 0]
-    const len = Math.hypot(n[0], n[1], n[2]) || 1
-    return [n[0] / len, n[1] / len, n[2] / len]
-  }
-
-  // Build the material groups.
-  let groups
-  if (materialSpecs) {
-    groups = materialSpecs.map(spec => ({ ...spec, triangles: [] }))
-    const byName = new Map(groups.map(g => [g.name, g]))
-    let unmatched = 0
-    for (const t of triangles) {
-      const g = byName.get(t.material)
-      if (g) g.triangles.push(t)
-      else unmatched++
-    }
-    if (unmatched) console.warn('[Herosaver] triangles without a material group:', unmatched)
-  } else {
-    groups = [{ name, image: images.baseColor, metallicRoughness: images.metallicRoughness, sheen: images.sheen, triangles }]
-  }
-
-  const builder = new GlbBuilder()
-
-  // All groups live in one mesh as separate primitives (one material slot
-  // each), so the imported object can be split up in Blender as wanted.
-  const primitives = []
-  const materialsJson = []
-
-  for (const group of groups) {
-    if (!group.triangles.length) continue
-
-    // Weld corners by position + UV + normal (flat normals mean faces don't
-    // share vertices, which is exactly what flat shading needs).
-    const lookup = new Map()
-    const verts = []
-    const indices = []
-    for (const { vertices, uvs, normal, normals } of group.triangles) {
-      for (let i = 0; i < 3; i++) {
-        const n = normals ? flatNormal(normals[i]) : flatNormal(normal)
-        const p = vertices[i]
-        const uv = uvs ? uvs[i] : [0, 0]
-        const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5) +
-          '|' + n[0].toFixed(3) + ',' + n[1].toFixed(3) + ',' + n[2].toFixed(3)
-        let idx = lookup.get(k)
-        if (idx === undefined) {
-          idx = verts.length
-          verts.push({ p, uv, n })
-          lookup.set(k, idx)
-        }
-        indices.push(idx)
-      }
-    }
-
-    const count = verts.length
-    const positions = new Float32Array(count * 3)
-    const normals = new Float32Array(count * 3)
-    const texcoords = new Float32Array(count * 2)
-    const min = [Infinity, Infinity, Infinity]
-    const max = [-Infinity, -Infinity, -Infinity]
-    verts.forEach(({ p, uv, n }, i) => {
-      const position = toYUp(p)
-      positions.set(position, i * 3)
-      normals.set(toYUp(n), i * 3)
-      texcoords.set(uv, i * 2)
-      for (let k = 0; k < 3; k++) {
-        if (position[k] < min[k]) min[k] = position[k]
-        if (position[k] > max[k]) max[k] = position[k]
-      }
-    })
-    const indexArray = new Uint32Array(indices)
-
-    const posAcc = builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max })
-    const nrmAcc = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
-    const uvAcc = builder.addAccessor(texcoords, ARRAY_BUFFER, 'VEC2')
-    const idxAcc = builder.addIndexAccessor(indexArray)
-
-    materialsJson.push(builder.makeMaterial(group))
-
-    primitives.push({
-      attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
-      indices: idxAcc,
-      material: materialsJson.length - 1
-    })
-  }
-
-  return builder.assemble(name, primitives, materialsJson)
 }
 
 // Direct export: meshes keep their original index buffers and authored

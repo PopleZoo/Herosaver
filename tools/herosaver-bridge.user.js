@@ -132,8 +132,7 @@
       hasCK: !!window.CK,
       hasCharacter: !!(window.CK && window.CK.character),
       build: window.HEROSAVER_BUILD || null,
-      saveGlbExact: typeof window.saveGlbExact,
-      saveGlbByFamily: typeof window.saveGlbByFamily
+      saveGlbExact: typeof window.saveGlbExact
     }`,
     meshes: MESH_STATS,
     uniforms: `
@@ -252,7 +251,6 @@
         return os.apply(this, arguments)
       }
       return { armed: true }`,
-    exportDirect: `await window.saveGlbByFamily(); return 'direct export triggered - check Downloads for *_direct.glb'`,
     exportExact: `await window.saveGlbExact(); return 'exact export triggered - check Downloads for *_exact.glb'`
   }
 
