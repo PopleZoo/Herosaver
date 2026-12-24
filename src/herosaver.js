@@ -313,8 +313,20 @@ const collectTriangles = group => {
   // `part` is the coarse region written as an OBJ object (head, torso, ...),
   // `meshName` is the original HeroForge mesh name (face, k_0, ...) used for
   // material-family classification.
+  let degenerate = 0
   const pushTriangle = (part, meshName, a, b, c, uva, uvb, uvc) => {
-    const triangle = { part, meshName, vertices: [a, b, c], normal: faceNormal(a, b, c) }
+    // Drop degenerate triangles (zero area: repeated/collapsed corners).
+    // Skinning or subdivision glitches can collapse a whole part onto a
+    // point; those faces are invisible but arrive in Blender as thousands
+    // of zero-area faces with zero-length edges that break selection,
+    // shading and mesh cleanup.
+    const ux = b[0] - a[0]; const uy = b[1] - a[1]; const uz = b[2] - a[2]
+    const vx = c[0] - a[0]; const vy = c[1] - a[1]; const vz = c[2] - a[2]
+    const cx = uy * vz - uz * vy
+    const cy = uz * vx - ux * vz
+    const cz = ux * vy - uy * vx
+    if (cx * cx + cy * cy + cz * cz < 1e-12) { degenerate++; return }
+    const triangle = { part, meshName, vertices: [a, b, c], normal: faceNormal(a, b, c), cross: [cx, cy, cz] }
     if (uva && uvb && uvc) triangle.uvs = [uva, uvb, uvc]
     triangles.push(triangle)
   }
@@ -418,6 +430,40 @@ const collectTriangles = group => {
 
   if (missingRects.size) {
     console.warn('[Herosaver] No atlas rectangle for meshes:', [...missingRects].join(', '))
+  }
+  if (degenerate) {
+    console.warn(`[Herosaver] dropped ${degenerate} degenerate triangle(s)`)
+  }
+
+  // Smooth per-corner normals: area-weighted average of the face normals
+  // around each vertex position (within the same part), limited to faces
+  // within ~75 degrees so hard edges stay hard. The triangulated soup
+  // otherwise loses the source vertex normals (they are stale after the
+  // skin bake), and flat face normals make the model render as coarse
+  // facets in Blender even where the geometry is dense.
+  const posKey = v => v[0].toFixed(4) + ',' + v[1].toFixed(4) + ',' + v[2].toFixed(4)
+  const incident = new Map()
+  triangles.forEach((t, ti) => {
+    for (const v of t.vertices) {
+      const k = t.meshName + '|' + posKey(v)
+      let list = incident.get(k)
+      if (!list) { list = []; incident.set(k, list) }
+      list.push(ti)
+    }
+  })
+  for (const t of triangles) {
+    t.normals = t.vertices.map(v => {
+      const list = incident.get(t.meshName + '|' + posKey(v)) || []
+      let nx = 0; let ny = 0; let nz = 0
+      for (const ti of list) {
+        const o = triangles[ti]
+        if (o.normal[0] * t.normal[0] + o.normal[1] * t.normal[1] + o.normal[2] * t.normal[2] <= 0.25) continue
+        nx += o.cross[0]; ny += o.cross[1]; nz += o.cross[2]
+      }
+      const len = Math.hypot(nx, ny, nz)
+      return len > 0 ? [nx / len, ny / len, nz / len] : t.normal
+    })
+    delete t.cross
   }
 
   // Keep each part's triangles contiguous so the OBJ has one `o` per part.
@@ -1072,13 +1118,17 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
         extras: {
           hfSurface: pbr.surface || undefined,
           hfAlpha: pbr.alpha !== undefined && pbr.alpha < 0.999 ? +pbr.alpha.toFixed(3) : undefined,
-          hfEmissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
+          hfEmissiveStrength: emissiveImage || pbr.emissive ? 2.5 : undefined
         },
         // The glow mask is white where a part glows, so it must be tinted by
         // the paint's emissive color - HeroForge multiplies mask by range too.
         emissive: emissiveImage ? (pbr.emissive && pbr.emissive.some(value => value > 0.001) ? pbr.emissive : [1, 1, 1]) : pbr.emissive,
         emissiveMap: emissiveImage,
-        emissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
+        // Single glow boost, applied here (KHR emissive strength). The
+        // Blender add-on multiplies on top of this, so 4 here x 4 there
+        // used to stack to a 16x blowout; 2.5 here x ~1.25 there is enough
+        // to pass the bloom threshold without washing out the part.
+        emissiveStrength: emissiveImage || pbr.emissive ? 2.5 : undefined
       }
     })
   console.log(`[Herosaver] materials: ${materials.map(m => m.name).join(', ')}`)

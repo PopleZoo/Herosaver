@@ -90,7 +90,11 @@ const bakeSkinnedVertex = (() => {
     morphed.applyMatrix4(mesh.bindMatrix)
 
     // Steps 3–4: weighted sum over skin0, skin1, skin2 (shader ignores skin3).
-    const activeSkinNames = (geometry.skinNames || ['skin0']).slice(0, 3)
+    // Geometries without a skinNames list still carry all three attributes,
+    // so default to all of them: reading only skin0 leaves every vertex
+    // weighted purely by skin1/skin2 with a zero total (see the fallback
+    // below).
+    const activeSkinNames = (geometry.skinNames || ['skin0', 'skin1', 'skin2']).slice(0, 3)
     const skinned = new Vector3()
     let skinSum = 0
 
@@ -118,8 +122,17 @@ const bakeSkinnedVertex = (() => {
     }
 
     // Step 5: normalize and apply bindMatrixInverse.
-    if (skinSum > 0) skinned.divideScalar(skinSum)
-    return skinned.applyMatrix4(mesh.bindMatrixInverse)
+    // A zero weight total (no readable influence: missing attribute, unknown
+    // bone, or weights that decode to 0) used to return the zero vector here,
+    // collapsing every such vertex onto a single point - whole limbs arrived
+    // as degenerate spike fans at the bind-matrix origin. Fall back to the
+    // unskinned (bind-pose) position instead, which is at worst unposed but
+    // keeps the part's shape.
+    if (skinSum > 1e-6) {
+      skinned.divideScalar(skinSum)
+      return skinned.applyMatrix4(mesh.bindMatrixInverse)
+    }
+    return morphed.applyMatrix4(mesh.bindMatrixInverse)
   }
 })()
 

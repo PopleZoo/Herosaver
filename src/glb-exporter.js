@@ -1,7 +1,8 @@
 // Minimal GLB (binary glTF 2.0) writer for the triangle list produced by
 // collectTriangles() in herosaver.js:
 //
-//   { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z] }
+//   { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z],
+//     normals?: [[x, y, z] x3] }   // optional smooth per-corner normals
 //
 // Two modes:
 //   - single material: pass `images` ({ baseColor, metallicRoughness, sheen })
@@ -10,10 +11,10 @@
 //     primitive (one Blender material slot per color).
 //
 // Textures are embedded as PNG data URIs, so the exported .glb is a single
-// file. Corners sharing position + UV are welded into indexed vertices;
-// normals are smoothed across corners that share a position (so UV seams
-// don't get a shading seam), keeping hard edges where the mesh actually
-// splits.
+// file. Corners sharing position + UV + normal are welded into indexed
+// vertices. Smooth per-corner normals (when provided) weld across faces,
+// so the mesh imports smooth-shaded instead of as a flat-shaded triangle
+// soup; hard edges and UV seams still split.
 
 const GLB_MAGIC = 0x46546c67 // 'glTF'
 const JSON_CHUNK = 0x4e4f534a
@@ -34,8 +35,8 @@ const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
 const toYUp = v => [v[0], v[2], -v[1]]
 
 export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
-  // Flat shading: every corner keeps its face normal. No smoothing is done,
-  // so small details (eyelids, nails, finger creases) keep their exact shape.
+  // Fallback only: smooth per-corner normals from collectTriangles are
+  // preferred (flat face normals render as coarse facets on dense parts).
   const flatNormal = normal => {
     const n = normal || [0, 1, 0]
     const len = Math.hypot(n[0], n[1], n[2]) || 1
@@ -111,9 +112,9 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     const lookup = new Map()
     const verts = []
     const indices = []
-    for (const { vertices, uvs, normal } of group.triangles) {
-      const n = flatNormal(normal)
+    for (const { vertices, uvs, normal, normals } of group.triangles) {
       for (let i = 0; i < 3; i++) {
+        const n = normals ? flatNormal(normals[i]) : flatNormal(normal)
         const p = vertices[i]
         const uv = uvs ? uvs[i] : [0, 0]
         const k = vecKey(p) + '|' + uv[0].toFixed(5) + ',' + uv[1].toFixed(5) +
@@ -204,6 +205,11 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     if (group.emissiveMap) {
       material.emissiveTexture = { index: addTexture(group.emissiveMap) }
       material.emissiveFactor = group.emissive || [1, 1, 1]
+      if (group.emissiveStrength) {
+        material.extensions = material.extensions || {}
+        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
+        extensionsUsed.add('KHR_materials_emissive_strength')
+      }
     } else if (group.emissive && group.emissive.some(x => x > 0.001)) {
       material.emissiveFactor = group.emissive
       if (group.emissiveStrength) {

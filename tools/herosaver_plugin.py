@@ -1,7 +1,7 @@
 bl_info = {
     'name': 'Herosaver Plugin',
     'author': 'PopleZoo',
-    'version': (3, 3, 0),
+    'version': (3, 4, 0),
     'blender': (4, 2, 0),
     'location': 'View3D > Sidebar > Herosaver',
     'description': 'Replicates the HeroForge character-preview look for Herosaver GLB imports',
@@ -45,7 +45,7 @@ from mathutils import Vector
 GROUP_NAME = 'HeroForge Look'
 # Bumped whenever the group's node wiring changes: an older group in the .blend
 # is then parked as "(legacy)" and its users migrated on the next Apply.
-GROUP_VERSION = 13
+GROUP_VERSION = 18
 GROUP_REQUIRED_INPUTS = {
     'Base Color', 'Metallic', 'Roughness', 'Sheen', 'Alpha',
     'Emission Color', 'Emission Strength', 'Ambient', 'Fade', 'Specular',
@@ -53,7 +53,7 @@ GROUP_REQUIRED_INPUTS = {
 }
 
 # HeroForge's look constants (from their shipped settings).
-CEL_AMBIENT = 0.65  # celAmbient 0.2 x environment light - lifted to match the soft reference shading
+CEL_AMBIENT = 0.25  # celAmbient 0.2 x environment light - lifted slightly to match soft reference shading
 CEL_FADE = 0.05
 CEL_DESAT = 0.03
 
@@ -65,14 +65,16 @@ METAL_BASE = 0.55
 METAL_EDGE = 0.35
 
 # The glow is pushed past the tonemap and the bloom threshold so the halo
-# around glowing parts is wide and soft, like the HeroForge preview.
-GLOW_BOOST = 4.0
+# around glowing parts is wide and soft, like the HeroForge preview. This
+# multiplies the exporter's KHR emissive strength (2.5), so keep it near 1:
+# at 4.0 the two stacked to a 16x blowout that washed glowing parts white.
+GLOW_BOOST = 1.25
 
 # Glow spill: the shader output is pure emission, so scene lights never tint
 # the body. A proximity tint computed from the glow light's position brings
 # the green spill back onto the arm, sleeve, vest and pants near the hammer.
 SPILL_RADIUS = 28.0
-SPILL_STRENGTH = 0.0
+SPILL_STRENGTH = 0.08
 
 # Glass paints (see paint_alpha): the alpha channel of the color atlas is the
 # physical transparency of the paint. Below this mean alpha a paint is glass.
@@ -868,11 +870,13 @@ def compositor_tree(scene):
     return tree
 
 
-def setup_bloom(threshold=0.3, size=9.0, strength=1.2):
+def setup_bloom(threshold=0.9, size=7.0, strength=0.7):
     """Bloom pass matching HeroForge's post (renders only).
 
     HeroForge's bloom is capped (bloomMaxBrightness 0.66): the glow adds color
-    around emissive parts instead of blowing them out to white.
+    around emissive parts instead of blowing them out to white. The threshold
+    stays above normal lit diffuse (~1) so only actual emissive glow blooms;
+    at 0.3 the glare pass smeared every brightly lit surface.
     """
     tree = compositor_tree(bpy.context.scene)
 
