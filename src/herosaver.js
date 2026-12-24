@@ -1203,7 +1203,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
   // eyes, teeth, decal overlays) z-fight and clip through each other in
   // Blender without it. Each mesh nudges along its authored normals,
   // largest least, smallest most. Exact export stays verbatim (no offset).
-  const offsetVal = offsetStrength === undefined ? 0.04 : offsetStrength
+  const offsetVal = offsetStrength === undefined ? 0 : offsetStrength
   if (offsetVal) {
     const ranked = [...directMeshes].sort((a, b) => b.baked.indices.length - a.baked.indices.length)
     ranked.forEach((dm, rank) => {
@@ -1412,8 +1412,8 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     }
     const baseUrl = colorUrl
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
-    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive', false, true) : null
-    const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true) : null
+    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
+    const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
 
@@ -1461,7 +1461,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       // strength low there (2.5 blew pale masks to white slabs). Scalar-only
       // emissive keeps the stronger boost. hfEmissiveStrength mirrors the
       // actual KHR value so the plugin's normalization stays correct.
-      const emissiveStrengthVal = emissiveMap ? 3.0 : (hasEmissive ? 1.0 : undefined)
+      const emissiveStrengthVal = hasEmissive ? 1.0 : undefined
 
       // Fallback flat colour (linearised paint stop) when there is no
       // usable colour texture.
@@ -1507,7 +1507,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
           },
           // The emissive atlas may be a white glow mask, tinted by the paint's
           // emissive colour - HeroForge multiplies mask by range too.
-          emissive: emissiveMap ? (pbr.emissive && pbr.emissive.some(value => value > 0.001) ? pbr.emissive : [1, 1, 1]) : pbr.emissive,
+          emissive: emissiveMap ? [1, 1, 1] : pbr.emissive,
           emissiveMap: emissiveMap || undefined,
           emissiveStrength: emissiveStrengthVal
         }
@@ -1654,20 +1654,12 @@ window.saveGlbExact = async () => {
     // (paint colour) applies, matching how the preview shader treats it.
     const emissiveEl = dm.rect ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
     const emissiveMapUrl = emissiveCropUsable(emissiveEl) ? emissiveUrl : null
-    // Strongest paint emissive among this mesh's paints tints the mask
-    // (HeroForge multiplies mask by paint emissive range in the shader).
-    let emissiveFactor = [1, 1, 1]
-    let bestLum = -1
-    for (const e of entries) {
-      if (!e.emissive) continue
-      const lum = Math.max(...e.emissive)
-      if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
-    }
+    // Preview shader: totalEmissiveRadiance = SrgbToLinear(texel) — no
+    // paint tint, no gain. Factor is white, strength 1.0.
+    const emissiveFactor = [1, 1, 1]
     // No scalar fallback: a whole-mesh scalar emissive would glow paints
-    // that are only emissive in zones. Map-only, with per-mesh strength
-    // derived from the rect's emissive p99 (byte gain^2.2 = linear-space
-    // equivalent of the direct exporter's per-crop normalization).
-    const emissiveStrengthVal = emissiveMapUrl ? Math.min(64, Math.pow(emissiveGainFor(emissiveEl, 16), 2.2)) : undefined
+    // that are only emissive in zones. Map-only, at authored intensity.
+    const emissiveStrengthVal = emissiveMapUrl ? 1.0 : undefined
     // Base image: shared atlas via transform when a rect exists; a black
     // rect falls back to a shader texture uniform, then flat paint colour.
     let baseImage = dm.rect ? colorUrl : null
