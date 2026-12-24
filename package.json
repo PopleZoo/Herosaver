@@ -6,7 +6,8 @@
   "scripts": {
     "start": "parcel src/herosaver.js",
     "build": "parcel build src/herosaver.js",
-    "lint": "standard --fix"
+    "lint": "standard --fix",
+    "test": "node --test test/*.test.cjs"
   },
   "repository": {
     "type": "git",

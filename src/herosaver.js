@@ -6,6 +6,7 @@ import { character, getName, process } from './utils'
 import { removeCubeTriangles, removeCubeFromSTL } from './cube-remover'
 import { exportGLBFromTriangles } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
+import { parseAtlasLayout, compositeDecalPixels } from './decal-compositor'
 
 // Marker so the console can tell which bundle is actually running
 // (GitHub's raw cache can serve a stale bundle for a few minutes).
@@ -168,20 +169,9 @@ const getColorAtlasTarget = () => {
 // mapping each mesh name to its atlas rectangle (offset + scale in UV space).
 // The first three entries are a timestamp and the atlas dimensions.
 const getAtlasLayout = () => {
-  const layout = { rects: {}, width: 0, height: 0 }
   const bake = getColorBake()
   const keys = bake && bake.atlasBaker && bake.atlasBaker.atlasLayoutKeys && bake.atlasBaker.atlasLayoutKeys.color
-  if (!keys) return layout
-
-  const parts = keys.split('|')
-  layout.width = +parts[1] || 0
-  layout.height = +parts[2] || 0
-  for (let i = 3; i < parts.length; i++) {
-    const [name, ox, oy, sx, sy] = parts[i].split(',')
-    if (!name) continue
-    layout.rects[name] = [+ox, +oy, +sx, +sy]
-  }
-  return layout
+  return parseAtlasLayout(keys)
 }
 
 // Atlas rect for a mesh: the material's uvPosScl uniform is [ox, oy, sx, sy]
@@ -577,64 +567,42 @@ const compositePartDecals = (type, canvas, layout, additive = false) => {
   const bake = getColorBake()
   const targets = bake && bake.liveTextures && bake.liveTextures.partDecalTargets
   const renderer = window.CK.renderManager && window.CK.renderManager.renderer
-  if (!targets || !renderer) return 0
-
+  const suffix = '_' + type
+  const entries = targets instanceof Map ? [...targets.entries()] : Object.entries(targets || {})
+  const matching = entries.filter(([key]) => key.endsWith(suffix))
+  if (!renderer) {
+    if (matching.length) console.warn(`[Herosaver] ${type} decal targets found, but the WebGL renderer is unavailable`)
+    return { discovered: matching.length, matched: 0, unmatched: [], invalid: [], drawn: 0, changedPixels: 0, parts: 0 }
+  }
   const ctx = canvas.getContext('2d')
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  const out = image.data
-  const W = canvas.width
-  const H = canvas.height
-  const suffix = '_' + type
-  let parts = 0
-
-  for (const key in targets) {
-    if (!key.endsWith(suffix)) continue
-    const part = key.slice(0, -suffix.length)
-    const rect = layout.rects[part]
-    const target = targets[key]
-    if (!rect || !target || !target.texture || !target.width) continue
-
-    const [ox, oy, sx, sy] = rect
-    const dw = target.width
-    const dh = target.height
-    const pixels = new Uint8Array(dw * dh * 4)
-    try {
-      renderer.readRenderTargetPixels(target, 0, 0, dw, dh, pixels)
-    } catch (err) {
-      console.warn('[Herosaver] decal target not readable:', key, err)
-      continue
-    }
-
-    const x0 = Math.max(0, Math.floor(ox * W))
-    const x1 = Math.min(W, Math.ceil((ox + sx) * W))
-    const y0 = Math.max(0, Math.floor(oy * H))
-    const y1 = Math.min(H, Math.ceil((oy + sy) * H))
-    const rw = Math.max(1, x1 - x0 - 1)
-    const rh = Math.max(1, y1 - y0 - 1)
-
-    for (let y = y0; y < y1; y++) {
-      const dv = Math.min(dh - 1, Math.floor(((y - y0) / rh) * dh))
-      for (let x = x0; x < x1; x++) {
-        const du = Math.min(dw - 1, Math.floor(((x - x0) / rw) * dw))
-        const s = (dv * dw + du) * 4
-        const a = pixels[s + 3] / 255
-        if (a <= 0.002) continue
-        const t = (y * W + x) * 4
-        if (additive) {
-          out[t] = Math.min(255, out[t] + pixels[s] * a)
-          out[t + 1] = Math.min(255, out[t + 1] + pixels[s + 1] * a)
-          out[t + 2] = Math.min(255, out[t + 2] + pixels[s + 2] * a)
-        } else {
-          out[t] = out[t] * (1 - a) + pixels[s] * a
-          out[t + 1] = out[t + 1] * (1 - a) + pixels[s + 1] * a
-          out[t + 2] = out[t + 2] * (1 - a) + pixels[s + 2] * a
-        }
+  const readable = []
+  for (const [key, value] of matching) {
+    const partTargets = Array.isArray(value) ? value : [value]
+    for (const target of partTargets) {
+      if (!target || !target.texture || !target.width || !target.height) {
+        readable.push({ key, pixels: null, width: target && target.width, height: target && target.height })
+        continue
+      }
+      const pixels = new Uint8Array(target.width * target.height * 4)
+      try {
+        renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels)
+        readable.push({ key, width: target.width, height: target.height, pixels })
+      } catch (err) {
+        readable.push({ key, width: target.width, height: target.height, pixels: null })
+        console.warn('[Herosaver] decal target not readable:', key, err)
       }
     }
-    parts++
   }
-  if (parts) ctx.putImageData(image, 0, 0)
-  return parts
+  const result = compositeDecalPixels({ data: image.data, width: canvas.width, height: canvas.height, targets: readable, rects: layout.rects, additive })
+  result.discovered = matching.length
+  if (result.changedPixels) ctx.putImageData(image, 0, 0)
+  console.log(`[Herosaver] ${type} decal targets: discovered=${matching.length}, matched=${result.matched}, unmatched=${result.unmatched.length}, decals drawn=${result.drawn}, canvas=${canvas.width}x${canvas.height}, changed pixels=${result.changedPixels}`)
+  if (result.unmatched.length) console.warn(`[Herosaver] unmatched ${type} decal targets:`, result.unmatched)
+  if (result.invalid.length) console.warn(`[Herosaver] missing or invalid ${type} decal image data:`, result.invalid)
+  if (!matching.length) console.info(`[Herosaver] no ${type} decal targets were present`)
+  if (matching.length && !result.matched) console.warn(`[Herosaver] no ${type} decal targets matched atlas rectangles`)
+  return result
 }
 
 // export character as GLB split into one material per HeroForge paint (named
@@ -959,8 +927,8 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
 
   // Decal overlay on the color atlas (tattoos, patterns, ...).
   const atlasLayout = getAtlasLayout()
-  const decalParts = compositePartDecals('color', canvas, atlasLayout)
-  if (decalParts) console.log(`[Herosaver] composited color decals for ${decalParts} part(s)`)
+  const colorDecals = compositePartDecals('color', canvas, atlasLayout)
+  console.log(`[Herosaver] composited color decals for ${colorDecals.parts} part(s)`)
 
   const colorImage = canvas.toDataURL('image/png')
 
@@ -968,35 +936,40 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
   // so it is only used when it actually contains non-uniform data - and
   // near-white texels are treated as "no glow" in that case.
   let emissiveImage = null
+  let emissiveBaseCanvas = null
   {
     const bake = getColorBake()
     const emissiveTarget = bake && bake.targetsRGBA && bake.targetsRGBA.emissive
     if (emissiveTarget && emissiveTarget.texture) {
-      const emissive = readTargetToCanvas(emissiveTarget)
-      const emissiveCtx = emissive.getContext('2d')
-      const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
-      const data = image.data
-      let white = 0
-      let samples = 0
-      let min = 255
-      let max = 0
-      // Every pixel: a small decal glow must not be missed by sampling.
-      for (let i = 0; i < data.length; i += 4) {
-        const l = Math.max(data[i], data[i + 1], data[i + 2])
-        if (l < min) min = l
-        if (l > max) max = l
-        if (l > 250) white++
-        samples++
-      }
-      if (max - min > 16) {
-        // If the empty background is white, zero it so only the glow remains.
+      try {
+        const emissive = readTargetToCanvas(emissiveTarget)
+        const emissiveCtx = emissive.getContext('2d')
+        const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
+        const data = image.data
+        let white = 0
+        let samples = 0
+        let min = 255
+        let max = 0
+        // Every pixel: a small decal glow must not be missed by sampling.
+        for (let i = 0; i < data.length; i += 4) {
+          const l = Math.max(data[i], data[i + 1], data[i + 2])
+          if (l < min) min = l
+          if (l > max) max = l
+          if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) white++
+          samples++
+        }
+        // White is HeroForge's empty emissive background. Preserve all other
+        // atlas pixels so decal addition cannot erase baked emissive details.
         if (white / samples >= 0.3) {
           for (let i = 0; i < data.length; i += 4) {
             if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
           }
           emissiveCtx.putImageData(image, 0, 0)
         }
-        emissiveImage = emissive.toDataURL('image/png')
+        emissiveBaseCanvas = emissive
+        if (max - min > 16) emissiveImage = emissive.toDataURL('image/png')
+      } catch (err) {
+        console.warn('[Herosaver] emissive atlas not readable:', err)
       }
     }
 
@@ -1008,9 +981,10 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
     const decalCtx = decalEmissive.getContext('2d')
     decalCtx.fillStyle = 'black'
     decalCtx.fillRect(0, 0, decalEmissive.width, decalEmissive.height)
-    const glowParts = compositePartDecals('emissive', decalEmissive, atlasLayout, true)
-    if (glowParts) {
-      console.log(`[Herosaver] composited emissive decals for ${glowParts} part(s)`)
+    if (emissiveBaseCanvas) decalCtx.drawImage(emissiveBaseCanvas, 0, 0)
+    const emissiveDecals = compositePartDecals('emissive', decalEmissive, atlasLayout, true)
+    console.log(`[Herosaver] composited emissive decals for ${emissiveDecals.parts} part(s)`)
+    if (emissiveDecals.changedPixels || emissiveBaseCanvas) {
       emissiveImage = decalEmissive.toDataURL('image/png')
     }
   }
@@ -1102,7 +1076,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength = 0.1) => {
         },
         // The glow mask is white where a part glows, so it must be tinted by
         // the paint's emissive color - HeroForge multiplies mask by range too.
-        emissive: emissiveImage ? (pbr.emissive || [1, 1, 1]) : pbr.emissive,
+        emissive: emissiveImage ? (pbr.emissive && pbr.emissive.some(value => value > 0.001) ? pbr.emissive : [1, 1, 1]) : pbr.emissive,
         emissiveMap: emissiveImage,
         emissiveStrength: !emissiveImage && pbr.emissive ? 4 : undefined
       }
