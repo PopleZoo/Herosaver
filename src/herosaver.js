@@ -1165,12 +1165,13 @@ const makePaintHelpers = () => {
 }
 
 // Export the character with exact geometry and direct-exporter materials:
-// one primitive per mesh with verbatim attributes (skinning/morphs baked
-// for pose only — no process transform, no subdivision, no part offset,
-// no paint splitting), and one material per mesh whose textures are
-// cropped from the baked atlases by the mesh's own uvPosScl rect (the
-// direct exporter's treatment: decals/paint detail read far better
-// cropped in Blender than sampled from the shared atlas at minification).
+// verbatim attributes per mesh (skinning/morphs baked for pose only —
+// no process transform, no subdivision, no part offset), one primitive
+// per paint region for multi-paint meshes (direct's split: hammer glass
+// pane and metal frame in one mesh need different alpha/PBR), and
+// per-mesh textures cropped from the baked atlases by the mesh's own
+// uvPosScl rect (decals/paint detail read far better cropped in Blender
+// than sampled from the shared atlas at minification).
 // The other glTF-required conversions remain: world-space bake (node
 // transforms flattened), Z-up to Y-up, and physical-atlas channel repack.
 window.saveGlbExact = async () => {
@@ -1315,6 +1316,56 @@ window.saveGlbExact = async () => {
     return best
   }
 
+  // Split a mesh's triangles by dominant paint (colour-matched per
+  // triangle against paint stops, as the direct exporter did). HeroForge
+  // meshes span multiple paints (e.g. the hammer head is glass pane +
+  // metal frame in one mesh): one material for the whole mesh forces a
+  // single alpha/emissive/sheen choice and breaks the pane. Returns null
+  // when there is only one paint region or no usable stops. Geometry is
+  // untouched — regions only partition the index buffer.
+  const splitByPaint = (dm, entries, fallbackEntry) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.some(e => e.stops && e.stops.length)) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const stopsN = entries.map(e => (e.stops || []).map(norm))
+    const byEntry = new Map()
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      const colN = norm([colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255])
+      let best = null
+      let bestD = Infinity
+      entries.forEach((e, ei) => {
+        for (const sn of stopsN[ei]) {
+          const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
+          if (d < bestD) { bestD = d; best = e }
+        }
+      })
+      // Unmatched texels (padding, shaded/decal areas) take the dominant
+      // paint instead of whichever stop happens to be nearest.
+      const entry = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
+      let arr = byEntry.get(entry)
+      if (!arr) { arr = []; byEntry.set(entry, arr) }
+      arr.push(indices[i], indices[i + 1], indices[i + 2])
+    }
+    if (byEntry.size <= 1) return null
+    return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+  }
+
   const meshDatas = []
   for (const dm of directMeshes) {
     if (!dm.baked.indices.length) continue
@@ -1340,7 +1391,6 @@ window.saveGlbExact = async () => {
       const fp = familyPbr(family)
       pbr = { name: family, surface: family, metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
     }
-    const primaryAlpha = pbr.alpha !== undefined ? pbr.alpha : 1
     const hasUv = !!dm.baked.uvs
     if (hasUv && !dm.rect) {
       console.warn(`[Herosaver exact] no atlas rect for mesh "${dm.name}" - using flat paint colour fallback`)
@@ -1350,8 +1400,6 @@ window.saveGlbExact = async () => {
     // material treatment — decals/paint detail survive Blender's mip
     // filtering far better cropped than sampled from the shared atlas,
     // where neighbouring rects bleed into each part at minification).
-    // Geometry stays exact: one primitive per mesh, verbatim indices/UVs
-    // (half-texel inset only, below). No paint splitting, no offset.
     const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
     let baseImage = null
     let croppedBase = false
@@ -1392,67 +1440,71 @@ window.saveGlbExact = async () => {
     // rejected: rect coverage is diluted by unused padding texels, so
     // even broad dim washes (cape, sleeves, boot trim, face rect) took
     // the "sparse" branch and blew out to mint slabs.
-    let emissiveFactor = [1, 1, 1]
-    let bestLum = -1
-    for (const e of entries) {
-      if (!e.emissive) continue
-      const lum = Math.max(...e.emissive)
-      if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
-    }
     const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    let emissiveMapUrl = null
-    let emissiveStrengthVal = undefined
-    if (emissiveEl && emissiveCropUsable(emissiveEl)) {
-      emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive')
-      emissiveFactor = [1, 1, 1]
-      emissiveStrengthVal = 1.0
-    } else if (bestLum >= 0) {
-      // Scalar-only glow (no usable texels): whole-mesh paint emissive.
-      emissiveStrengthVal = 1.0
-    }
+    const emissiveMapUrl = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
 
-    let flatColor = null
-    if (!baseImage && pbr.stops && pbr.stops.length) {
-      const mid = pbr.stops[Math.min(1, pbr.stops.length - 1)]
-      const srgbToLinear = c => {
-        c = Math.min(1, Math.max(0, c))
-        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+    // Paint regions: eyes/teeth are single-material; other meshes split by
+    // colour-matched paint when they span multiple paints (hammer glass
+    // pane + metal frame, clothing layers, …). Regions share the mesh's
+    // vertex buffers and cropped textures; only scalars/alpha/emissive
+    // differ per region.
+    let regions = null
+    if (!isEye && !isTeeth && entries.length > 1) {
+      regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
+    }
+    if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+
+    for (const region of regions) {
+      const rpbr = region.entry
+      const rAlpha = rpbr.alpha !== undefined ? rpbr.alpha : 1
+      // Emissive map texels already carry colour/intensity (white factor);
+      // scalar-only regions glow with their own paint colour.
+      const rEmissive = emissiveMapUrl ? [1, 1, 1] : rpbr.emissive
+      const rEmissiveStrength = emissiveMapUrl ? 1.0 : (rpbr.emissive ? 1.0 : undefined)
+
+      let flatColor = null
+      if (!baseImage && rpbr.stops && rpbr.stops.length) {
+        const mid = rpbr.stops[Math.min(1, rpbr.stops.length - 1)]
+        const srgbToLinear = c => {
+          c = Math.min(1, Math.max(0, c))
+          return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        flatColor = mid.map(srgbToLinear)
       }
-      flatColor = mid.map(srgbToLinear)
-    }
 
-    meshDatas.push({
-      name: dm.name,
-      positions: dm.baked.positions,
-      normals: dm.baked.normals,
-      tangents: dm.baked.tangents,
-      uvs: exportUvs,
-      indices: dm.baked.indices,
-      material: {
+      meshDatas.push({
         name: dm.name,
-        image: baseImage || undefined,
-        color: flatColor || undefined,
-        metallicRoughness: physicalUrl || undefined,
-        metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)) : pbr.metallic),
-        roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)) : pbr.roughness),
-        clearcoat: pbr.clearcoat,
-        sheenFactor: pbr.sheen,
-        alphaMode: primaryAlpha < 0.5 ? 'BLEND' : undefined,
-        occlusion: occlusionUrl || undefined,
-        normalMap: normalUrl || undefined,
-        extras: {
-          hfSurface: pbr.surface || undefined,
-          hfAlpha: primaryAlpha < 0.999 ? +primaryAlpha.toFixed(3) : undefined,
-          hfEmissiveStrength: emissiveStrengthVal,
-          hfMeshName: dm.name,
-          hfPaintName: pbr.name || undefined,
-          hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
-        },
-        emissive: emissiveStrengthVal ? emissiveFactor : undefined,
-        emissiveMap: emissiveMapUrl || undefined,
-        emissiveStrength: emissiveStrengthVal
-      }
-    })
+        positions: dm.baked.positions,
+        normals: dm.baked.normals,
+        tangents: dm.baked.tangents,
+        uvs: exportUvs,
+        indices: region.indices,
+        material: {
+          name: dm.name,
+          image: baseImage || undefined,
+          color: flatColor || undefined,
+          metallicRoughness: physicalUrl || undefined,
+          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
+          roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
+          clearcoat: rpbr.clearcoat,
+          sheenFactor: rpbr.sheen,
+          alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
+          occlusion: occlusionUrl || undefined,
+          normalMap: normalUrl || undefined,
+          extras: {
+            hfSurface: rpbr.surface || undefined,
+            hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
+            hfEmissiveStrength: rEmissiveStrength,
+            hfMeshName: dm.name,
+            hfPaintName: rpbr.name || undefined,
+            hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
+          },
+          emissive: rEmissiveStrength ? rEmissive : undefined,
+          emissiveMap: emissiveMapUrl || undefined,
+          emissiveStrength: rEmissiveStrength
+        }
+      })
+    }
   }
 
   console.log(`[Herosaver exact] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)

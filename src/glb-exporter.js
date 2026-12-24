@@ -224,46 +224,57 @@ export const exportDirectGLB = (meshes, { name = 'herosaver', rawYUp = false } =
   const builder = new GlbBuilder()
   const primitives = []
   const materialsJson = []
+  // Paint-split regions of one mesh share the same source attribute arrays:
+  // reuse their accessors so vertex buffers are embedded once per mesh,
+  // not once per region primitive.
+  const attrCache = new Map()
 
   for (const md of meshes) {
     if (!md.indices || !md.indices.length) continue
 
-    const vertCount = md.positions.length / 3
-    const positions = new Float32Array(vertCount * 3)
-    const normals = md.normals ? new Float32Array(vertCount * 3) : null
-    const min = [Infinity, Infinity, Infinity]
-    const max = [-Infinity, -Infinity, -Infinity]
-    for (let i = 0; i < vertCount; i++) {
-      // rawYUp: input is already glTF Y-up world space (exact exporter) —
-      // applying toYUp again would rotate the model -90deg about X.
-      const p = rawYUp
-        ? [md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]]
-        : toYUp([md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]])
-      positions.set(p, i * 3)
-      for (let k = 0; k < 3; k++) {
-        if (p[k] < min[k]) min[k] = p[k]
-        if (p[k] > max[k]) max[k] = p[k]
-      }
-      if (normals) {
-        normals.set(rawYUp
-          ? [md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]
-          : toYUp([md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]), i * 3)
-      }
-    }
-
-    const attributes = { POSITION: builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max }) }
-    if (normals) attributes.NORMAL = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
-    if (md.tangents) {
-      const tangents = new Float32Array(vertCount * 4)
+    let attributes = null
+    const cached = attrCache.get(md.positions)
+    if (cached && cached.normals === md.normals && cached.tangents === md.tangents && cached.uvs === md.uvs) {
+      attributes = cached.attributes
+    } else {
+      const vertCount = md.positions.length / 3
+      const positions = new Float32Array(vertCount * 3)
+      const normals = md.normals ? new Float32Array(vertCount * 3) : null
+      const min = [Infinity, Infinity, Infinity]
+      const max = [-Infinity, -Infinity, -Infinity]
       for (let i = 0; i < vertCount; i++) {
-        const t = rawYUp
-          ? [md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2], md.tangents[i * 4 + 3]]
-          : (() => { const v = toYUp([md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2]]); return [v[0], v[1], v[2], md.tangents[i * 4 + 3]] })()
-        tangents.set(t, i * 4)
+        // rawYUp: input is already glTF Y-up world space (exact exporter) —
+        // applying toYUp again would rotate the model -90deg about X.
+        const p = rawYUp
+          ? [md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]]
+          : toYUp([md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]])
+        positions.set(p, i * 3)
+        for (let k = 0; k < 3; k++) {
+          if (p[k] < min[k]) min[k] = p[k]
+          if (p[k] > max[k]) max[k] = p[k]
+        }
+        if (normals) {
+          normals.set(rawYUp
+            ? [md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]
+            : toYUp([md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]), i * 3)
+        }
       }
-      attributes.TANGENT = builder.addAccessor(tangents, ARRAY_BUFFER, 'VEC4')
+
+      attributes = { POSITION: builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max }) }
+      if (normals) attributes.NORMAL = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
+      if (md.tangents) {
+        const tangents = new Float32Array(vertCount * 4)
+        for (let i = 0; i < vertCount; i++) {
+          const t = rawYUp
+            ? [md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2], md.tangents[i * 4 + 3]]
+            : (() => { const v = toYUp([md.tangents[i * 4], md.tangents[i * 4 + 1], md.tangents[i * 4 + 2]]); return [v[0], v[1], v[2], md.tangents[i * 4 + 3]] })()
+          tangents.set(t, i * 4)
+        }
+        attributes.TANGENT = builder.addAccessor(tangents, ARRAY_BUFFER, 'VEC4')
+      }
+      if (md.uvs) attributes.TEXCOORD_0 = builder.addAccessor(new Float32Array(md.uvs), ARRAY_BUFFER, 'VEC2')
+      attrCache.set(md.positions, { normals: md.normals, tangents: md.tangents, uvs: md.uvs, attributes })
     }
-    if (md.uvs) attributes.TEXCOORD_0 = builder.addAccessor(new Float32Array(md.uvs), ARRAY_BUFFER, 'VEC2')
     const idxAcc = builder.addIndexAccessor(new Uint32Array(md.indices))
 
     materialsJson.push(builder.makeMaterial(md.material))
