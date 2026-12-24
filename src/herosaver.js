@@ -1434,13 +1434,16 @@ window.saveGlbExact = async () => {
       }
     }
 
-    // Emissive: raw rect crop at authored intensity (texels already carry
-    // colour; white factor) — the preview shader's verbatim behaviour and
-    // the direct exporter's recipe. Per-crop normalization was tried and
-    // rejected: rect coverage is diluted by unused padding texels, so
-    // even broad dim washes (cape, sleeves, boot trim, face rect) took
-    // the "sparse" branch and blew out to mint slabs.
-    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
+    // Emissive: raw rect crop, texels already carry colour (white factor),
+    // strength 0.4 at the material (below). Per-crop normalization was
+    // tried and rejected: rect coverage is diluted by unused padding
+    // texels, so even broad dim washes (cape, sleeves, boot trim, face
+    // rect) took the "sparse" branch and blew out to mint slabs.
+    // Eyes/teeth/tongue never glow: their emissive-bake zones are the
+    // procedural iris/sclera feature textures (white sclera blob = white-
+    // hot eyeballs), not glow paint.
+    const noEmissive = isEye || isTeeth || /tongue/i.test(dm.name)
+    const emissiveEl = hasUv && !noEmissive ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
     const emissiveMapUrl = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
 
     // Paint regions: eyes/teeth are single-material; other meshes split by
@@ -1460,7 +1463,14 @@ window.saveGlbExact = async () => {
       // Emissive map texels already carry colour/intensity (white factor);
       // scalar-only regions glow with their own paint colour.
       const rEmissive = emissiveMapUrl ? [1, 1, 1] : rpbr.emissive
-      const rEmissiveStrength = emissiveMapUrl ? 1.0 : (rpbr.emissive ? 1.0 : undefined)
+      // Map strength 0.4 (not verbatim 1.0): bake texels include broad dim
+      // washes (skin red-brown gradient across face/ears/neck, clothing
+      // glow gradients) that are negligible under HeroForge's bright
+      // studio lighting but read as glowing red marks / mint slabs in a
+      // dimly lit Blender scene. 0.4 keeps saturated tentacle/vein texels
+      // visibly glowing while washes drop below notice. (Direct's original
+      // recipe used 0.6; user feedback on the 1.0 hybrid was "overpowering".)
+      const rEmissiveStrength = emissiveMapUrl ? 0.4 : (rpbr.emissive && !noEmissive ? 1.0 : undefined)
 
       let flatColor = null
       if (!baseImage && rpbr.stops && rpbr.stops.length) {
