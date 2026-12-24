@@ -1335,6 +1335,14 @@ window.saveGlbExact = async () => {
     }
     const stopsN = entries.map(e => (e.stops || []).map(norm))
     const byEntry = new Map()
+    // Coherence gate: count shared edges whose two triangles landed in
+    // different regions. Patterned cloth (shirt panels) colour-matches
+    // essentially randomly per triangle (60% transitions measured on
+    // chest) and renders as a faceted patchwork; coherent splits
+    // (hammer glass vs metal: <1%) pass easily.
+    const edgeOwner = new Map()
+    let sharedEdges = 0
+    let transitions = 0
     for (let i = 0; i + 2 < indices.length; i += 3) {
       let u = 0; let v = 0
       for (let c = 0; c < 3; c++) {
@@ -1361,8 +1369,23 @@ window.saveGlbExact = async () => {
       let arr = byEntry.get(entry)
       if (!arr) { arr = []; byEntry.set(entry, arr) }
       arr.push(indices[i], indices[i + 1], indices[i + 2])
+      for (let c = 0; c < 3; c++) {
+        const a = indices[i + c]
+        const b = indices[i + ((c + 1) % 3)]
+        const key = a < b ? a + '_' + b : b + '_' + a
+        const owner = edgeOwner.get(key)
+        if (owner === undefined) edgeOwner.set(key, entry)
+        else {
+          sharedEdges++
+          if (owner !== entry) transitions++
+        }
+      }
     }
     if (byEntry.size <= 1) return null
+    if (sharedEdges && transitions / sharedEdges > 0.15) {
+      console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
+      return null
+    }
     return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
   }
 
