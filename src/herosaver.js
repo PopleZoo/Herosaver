@@ -478,21 +478,25 @@ const findPartDecalTargets = type => {
   return found
 }
 
-const compositePartDecals = async (type, canvas, layout, additive = false) => {
-  const bake = getColorBake()
+// Capture live decal target pixels (probe + poll + readback). Called
+// BEFORE refreshAtlases() in prepareAtlases: the forced rebake may clear
+// or recreate the live-target container, so pixels are banked first and
+// composited afterwards. Polls up to ~20 frames for lazy population.
+const collectDecalCapture = async type => {
   const renderer = window.CK.renderManager && window.CK.renderManager.renderer
   let found = findPartDecalTargets(type)
-  if (!found.length) {
-    console.log(`[Herosaver] ${type} decal targets empty on first probe - waiting 2 frames and re-probing`)
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+  for (let attempt = 0; attempt < 20 && !found.length; attempt++) {
+    await new Promise(r => requestAnimationFrame(r))
     found = findPartDecalTargets(type)
   }
-  if (!renderer) {
-    if (found.length) console.warn(`[Herosaver] ${type} decal targets found, but the WebGL renderer is unavailable`)
-    return { discovered: found.length, matched: 0, unmatched: [], invalid: [], drawn: 0, changedPixels: 0, parts: 0 }
+  if (!found.length) {
+    console.warn(`[Herosaver] no ${type} decal targets found after probing (see decal probe lines above)`)
+    return []
   }
-  const ctx = canvas.getContext('2d')
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  if (!renderer) {
+    console.warn(`[Herosaver] ${type} decal targets found, but the WebGL renderer is unavailable`)
+    return []
+  }
   const readable = []
   for (const { key, target } of found) {
     const width = target.width
@@ -506,14 +510,20 @@ const compositePartDecals = async (type, canvas, layout, additive = false) => {
       console.warn(`[Herosaver] ${type} decal target not readable:`, key, err)
     }
   }
+  return readable
+}
+
+const compositePartDecals = async (type, canvas, layout, additive = false, preRead = null) => {
+  const readable = preRead && preRead.length ? preRead : await collectDecalCapture(type)
+  const ctx = canvas.getContext('2d')
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const result = compositeDecalPixels({ data: image.data, width: canvas.width, height: canvas.height, targets: readable, rects: layout.rects, additive })
-  result.discovered = found.length
   if (result.changedPixels) ctx.putImageData(image, 0, 0)
   console.log(`[Herosaver] ${type} decal targets: discovered=${result.discovered}, matched=${result.matched}, unmatched=${result.unmatched.length}, decals drawn=${result.drawn}, canvas=${canvas.width}x${canvas.height}, changed pixels=${result.changedPixels}`)
   if (result.unmatched.length) console.warn(`[Herosaver] unmatched ${type} decal targets:`, result.unmatched)
   if (result.invalid.length) console.warn(`[Herosaver] invalid atlas fields are ignored instead of producing usable rectangles (invalid: ${result.invalid.join(', ')})`)
-  if (!found.length) console.warn(`[Herosaver] no ${type} decal targets were present (see decal probe lines above)`)
-  if (found.length && !result.matched) console.warn(`[Herosaver] no ${type} decal targets matched atlas rectangles`)
+  if (!readable.length) console.warn(`[Herosaver] no ${type} decal targets were present (see decal probe lines above)`)
+  if (readable.length && !result.matched) console.warn(`[Herosaver] no ${type} decal targets matched atlas rectangles`)
   return result
 }
 
@@ -692,6 +702,24 @@ const canvasIsBlack = el => {
   return true
 }
 
+// An emissive crop is usable when it contains actual glow texels: not
+// all-black, and not >80% near-white (an empty/cleared emissive rect reads
+// as background white — attaching it would glow the whole part white).
+// Legit glow MASKS are near-white lines on black, which pass this test.
+const emissiveCropUsable = el => {
+  if (!el) return false
+  const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
+  let white = 0
+  let glow = 0
+  let n = 0
+  for (let k = 0; k < data.length; k += 4) {
+    n++
+    if (data[k] > 250 && data[k + 1] > 250 && data[k + 2] > 250) white++
+    else if (data[k] > 8 || data[k + 1] > 8 || data[k + 2] > 8) glow++
+  }
+  return glow > 0 && (n === 0 || white / n <= 0.8)
+}
+
 // Per-mesh preview-shader texture uniforms beyond the baked atlases
   // (e.g. a dedicated stage/pattern texture for the base, whose colour-atlas
   // rect is all black). Returns a PNG data URL for the first non-atlas,
@@ -750,6 +778,10 @@ const canvasIsBlack = el => {
 // decals + procedural eyes composited, physical, emissive (+decals)
 // and occlusion canvases. Returns null when no colour atlas exists.
 const prepareAtlases = async () => {
+  // Bank live decal pixels BEFORE the forced rebake (which may clear or
+  // recreate the live-target container), then composite after reading.
+  const preColorDecals = await collectDecalCapture('color')
+  const preEmissiveDecals = await collectDecalCapture('emissive')
   await refreshAtlases()
   const colorTarget = getColorAtlasTarget()
   if (!colorTarget || !colorTarget.texture) {
@@ -762,7 +794,7 @@ const prepareAtlases = async () => {
   // in (same preparation the soup exporter used).
   const canvas = readTargetToCanvas(colorTarget)
   bakeEyes(canvas)
-  const colorDecals = await compositePartDecals('color', canvas, atlasLayout)
+  const colorDecals = await compositePartDecals('color', canvas, atlasLayout, false, preColorDecals)
   console.log(`[Herosaver] composited color decals for ${colorDecals.parts} part(s)`)
 
   const bake = getColorBake()
@@ -776,6 +808,19 @@ const prepareAtlases = async () => {
     pw = physicalCanvas.width
     ph = physicalCanvas.height
     physicalPixels = physicalCanvas.getContext('2d').getImageData(0, 0, pw, ph).data
+    // Degenerate check: if the physical target is effectively constant
+    // (R~255, G~0 everywhere — not a usable metal/rough map in this
+    // packing), drop it so paint scalar PBR drives materials instead of a
+    // constant rough=1/metal=0 wash.
+    let sr = 0; let sg = 0; let sn = 0
+    for (let i = 0; i < physicalPixels.length; i += 4 * 251) {
+      sr += physicalPixels[i]; sg += physicalPixels[i + 1]; sn++
+    }
+    if (sn && sr / sn > 248 && sg / sn < 8) {
+      console.warn(`[Herosaver] physical atlas looks degenerate (mean R=${(sr / sn).toFixed(1)}, G=${(sg / sn).toFixed(1)}) - falling back to paint scalar PBR`)
+      physicalCanvas = null
+      physicalPixels = null
+    }
   }
 
   // Emissive atlas + emissive decal overlay (the corruption glow). Near-white
@@ -790,13 +835,22 @@ const prepareAtlases = async () => {
         const emissiveCtx = emissive.getContext('2d')
         const image = emissiveCtx.getImageData(0, 0, emissive.width, emissive.height)
         const data = image.data
-        // White is HeroForge's empty emissive background: clear it always,
-        // not only when the atlas is mostly white (a densely filled atlas
-        // would otherwise glow white*factor over every part's background).
+        // Near-white texels are mostly HeroForge's empty emissive
+        // background — but legit glow masks are also near-white, so only
+        // clear when the atlas is almost entirely white (stale/empty bake).
+        // Per-mesh white-majority rects are rejected at material build time.
+        let whiteCount = 0
+        let texelCount = 0
         for (let i = 0; i < data.length; i += 4) {
-          if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
+          texelCount++
+          if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) whiteCount++
         }
-        emissiveCtx.putImageData(image, 0, 0)
+        if (texelCount && whiteCount / texelCount >= 0.8) {
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250) { data[i] = 0; data[i + 1] = 0; data[i + 2] = 0 }
+          }
+          emissiveCtx.putImageData(image, 0, 0)
+        }
         emissiveBaseCanvas = emissive
       } catch (err) {
         console.warn('[Herosaver] emissive atlas not readable:', err)
@@ -810,7 +864,7 @@ const prepareAtlases = async () => {
     decalCtx.fillStyle = 'black'
     decalCtx.fillRect(0, 0, decalEmissive.width, decalEmissive.height)
     if (emissiveBaseCanvas) decalCtx.drawImage(emissiveBaseCanvas, 0, 0, decalEmissive.width, decalEmissive.height)
-    const emissiveDecals = await compositePartDecals('emissive', decalEmissive, atlasLayout, true)
+    const emissiveDecals = await compositePartDecals('emissive', decalEmissive, atlasLayout, true, preEmissiveDecals)
     console.log(`[Herosaver] composited emissive decals for ${emissiveDecals.parts} part(s)`)
     if (emissiveDecals.changedPixels || emissiveBaseCanvas) {
       emissiveCanvas = decalEmissive
@@ -990,7 +1044,6 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     return
   }
   if (subdivisions) console.warn('[Herosaver] direct GLB export ignores subdivisions (original-resolution meshes)')
-  if (offsetStrength) console.warn('[Herosaver] direct GLB export ignores part offset (faithful overlapping geometry)')
   const base = getFileBase()
   const mirroredPose = !!character.data.mirroredPose
   const atlases = await prepareAtlases()
@@ -1034,12 +1087,28 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     })
   })
 
+  // Anti-clipping mesh offset (the old soup exporter's offsetParts,
+  // adapted to indexed meshes): overlapping HeroForge shells (kit layers,
+  // eyes, teeth, decal overlays) z-fight and clip through each other in
+  // Blender without it. Each mesh nudges along its authored normals,
+  // largest least, smallest most. Exact export stays verbatim (no offset).
+  const offsetVal = offsetStrength === undefined ? 0.1 : offsetStrength
+  if (offsetVal) {
+    const ranked = [...directMeshes].sort((a, b) => b.baked.indices.length - a.baked.indices.length)
+    ranked.forEach((dm, rank) => {
+      const off = offsetVal * (0.1 + 0.9 * (ranked.length > 1 ? (ranked.length - 1 - rank) / (ranked.length - 1) : 1))
+      const { positions, normals } = dm.baked
+      for (let i = 0; i < positions.length; i += 3) {
+        positions[i] += normals[i] * off
+        positions[i + 1] += normals[i + 1] * off
+        positions[i + 2] += normals[i + 2] * off
+      }
+    })
+    console.log(`[Herosaver] applied rank-scaled mesh offset ${offsetVal} (anti-clipping)`)
+  }
+
   dropCubeShells(directMeshes)
 
-  // --- Atlas crop helpers ---------------------------------------------------
-  // Crops are cached per (source, rect): many parts share rects (empty
-  // padding, repeated small parts) and the GLB builder also dedupes
-  // identical data URIs.
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs (ground truth for whether a
   // part really came out metal, as in the soup exporter).
@@ -1203,7 +1272,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
     const baseUrl = colorUrl
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
     const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    const emissiveMap = emissiveEl && !canvasIsBlack(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
+    const emissiveMap = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
 
     // Half-texel UV inset + clamp for cropped textures: HeroForge UVs can
@@ -1250,7 +1319,7 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
       // strength low there (2.5 blew pale masks to white slabs). Scalar-only
       // emissive keeps the stronger boost. hfEmissiveStrength mirrors the
       // actual KHR value so the plugin's normalization stays correct.
-      const emissiveStrengthVal = emissiveMap ? 0.6 : (hasEmissive ? 2.5 : undefined)
+      const emissiveStrengthVal = emissiveMap ? 0.6 : (hasEmissive ? 1.0 : undefined)
 
       // Fallback flat colour (linearised paint stop) when there is no
       // usable colour texture.
@@ -1275,11 +1344,11 @@ window.saveGlbByFamily = async (subdivisions, offsetStrength) => {
           image: baseUrl || undefined,
           color: flatColor || undefined,
           metallicRoughness: physicalUrl || undefined,
-          metallic: physicalUrl ? 1 : (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)),
-          roughness: physicalUrl ? 1 : (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)),
+          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)) : pbr.metallic),
+          roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)) : pbr.roughness),
           clearcoat: pbr.clearcoat,
           sheenFactor: pbr.sheen,
-          alpha: pbr.alpha,
+          alphaMode: pbr.alpha < 0.999 ? 'BLEND' : undefined,
           occlusion: occlusionUrl || undefined,
           // Carried for external tools (glTF extras become material
           // custom properties on import): surface family, alpha, glow
@@ -1412,12 +1481,19 @@ window.saveGlbExact = async () => {
     // this mesh's rect actually contains glow; otherwise scalar emissive
     // (paint colour) applies, matching how the preview shader treats it.
     const emissiveEl = dm.rect ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
-    const emissiveMapUrl = emissiveEl && !canvasIsBlack(emissiveEl) ? emissiveUrl : null
-    const hasEmissive = !!(emissiveMapUrl || pbr?.emissive)
-    // Emissive map texels already carry colour/intensity: strength 1.0.
-    // Scalar-only emissive keeps the stronger boost. hfEmissiveStrength
-    // mirrors the actual KHR value for plugin normalization.
-    const emissiveStrengthVal = emissiveMapUrl ? 1.0 : (hasEmissive ? 2.5 : undefined)
+    const emissiveMapUrl = emissiveCropUsable(emissiveEl) ? emissiveUrl : null
+    // Strongest paint emissive among this mesh's paints tints the mask
+    // (HeroForge multiplies mask by paint emissive range in the shader).
+    let emissiveFactor = [1, 1, 1]
+    let bestLum = -1
+    for (const e of entries) {
+      if (!e.emissive) continue
+      const lum = Math.max(...e.emissive)
+      if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
+    }
+    // No scalar fallback: a whole-mesh scalar emissive would glow paints
+    // that are only emissive in zones. Map-only, at authored intensity.
+    const emissiveStrengthVal = emissiveMapUrl ? 1.0 : undefined
     // Base image: shared atlas via transform when a rect exists; a black
     // rect falls back to a shader texture uniform, then flat paint colour.
     let baseImage = dm.rect ? colorUrl : null
@@ -1456,7 +1532,7 @@ window.saveGlbExact = async () => {
         roughness: physicalUrl ? 1 : (pbr ? pbr.roughness : 0.6),
         clearcoat: pbr?.clearcoat,
         sheenFactor: pbr?.sheen,
-        alpha: primaryAlpha < 0.999 ? primaryAlpha : undefined,
+        alphaMode: 'BLEND',
         occlusion: occlusionUrl || undefined,
         occlusionTransform: transform,
         extras: {
@@ -1467,7 +1543,7 @@ window.saveGlbExact = async () => {
           hfPaintName: pbr?.name || undefined,
           hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
         },
-        emissive: emissiveMapUrl ? [1, 1, 1] : pbr?.emissive,
+        emissive: emissiveMapUrl ? emissiveFactor : undefined,
         emissiveMap: emissiveMapUrl || undefined,
         emissiveTransform: transform,
         emissiveStrength: emissiveStrengthVal
