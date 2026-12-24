@@ -136,6 +136,184 @@ const bakeSkinnedVertex = (() => {
   }
 })()
 
+// Normal twin of bakeSkinnedVertex: same morph + skinning pipeline applied
+// to the normal attribute (rotations only, via transformDirection), so the
+// direct exporter can keep HeroForge's authored smooth normals instead of
+// recomputing them from the baked triangles. Zero-weight vertices fall back
+// to the bind-pose normal, mirroring the position fallback.
+const bakeSkinnedNormal = (() => {
+  const tempMatrix = new Matrix4()
+  const tempVec = new Vector3()
+
+  const decodeWeight = (v) => {
+    let m = (v + 1.0) % 2.0
+    if (m < 0) m += 2.0
+    return Math.abs(m - 1.0)
+  }
+
+  return (mesh, index) => {
+    const geometry = mesh.geometry
+    const normalAttr = geometry.getAttribute('normal')
+    const morphed = new Vector3(
+      normalAttr.getX(index),
+      normalAttr.getY(index),
+      normalAttr.getZ(index)
+    )
+
+    const influences = mesh.morphTargetInfluences || []
+    for (let mt = 0; mt < influences.length; mt++) {
+      const influence = influences[mt]
+      if (!influence) continue
+      let morphAttr = null
+      if (geometry.morphAttributes && geometry.morphAttributes.normal) {
+        morphAttr = geometry.morphAttributes.normal[mt]
+      }
+      if (!morphAttr) morphAttr = geometry.getAttribute('morphTargetNormal' + mt) || geometry.getAttribute('morphNormal' + mt)
+      if (!morphAttr) continue
+      morphed.x += morphAttr.getX(index) * influence
+      morphed.y += morphAttr.getY(index) * influence
+      morphed.z += morphAttr.getZ(index) * influence
+    }
+
+    morphed.transformDirection(mesh.bindMatrix)
+
+    const activeSkinNames = (geometry.skinNames || ['skin0', 'skin1', 'skin2']).slice(0, 3)
+    const skinned = new Vector3()
+    let skinSum = 0
+
+    for (const sname of activeSkinNames) {
+      const attr = geometry.getAttribute(sname)
+      if (!attr) continue
+
+      const pairsPerAttr = attr.itemSize / 2
+      const base = index * attr.itemSize
+      for (let p = 0; p < pairsPerAttr; p++) {
+        const boneIndex = Math.round(attr.array[base + p * 2])
+        const weight = decodeWeight(attr.array[base + p * 2 + 1])
+        if (!weight) continue
+
+        const bone = mesh.skeleton.bones[boneIndex]
+        const inverse = mesh.skeleton.boneInverses[boneIndex]
+        if (!bone || !inverse) continue
+
+        tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
+        tempVec.copy(morphed).transformDirection(tempMatrix).multiplyScalar(weight)
+        skinned.add(tempVec)
+        skinSum += weight
+      }
+    }
+
+    if (skinSum > 1e-6) {
+      skinned.normalize()
+      return skinned.transformDirection(mesh.bindMatrixInverse)
+    }
+    return morphed.transformDirection(mesh.bindMatrixInverse)
+  }
+})()
+
+// Bake one mesh for the direct GLB exporter: skinned/morphed positions and
+// normals in the same processed space process() uses (world space, rotated
+// +90deg about X, scaled x10), with the original index buffer and UVs
+// preserved. No subdivision and no triangle-soup expansion: shared vertices
+// stay shared, so authored normals and UV seams survive. The caller must
+// have updated world matrices (character.updateMatrixWorld(true)) first.
+export const bakeDirectGeometry = (mesh, mirroredPose) => {
+  const geometry = mesh.geometry
+  const posAttr = geometry.getAttribute('position')
+  const normalAttr = geometry.getAttribute('normal')
+  const uvAttr = geometry.getAttribute('uv')
+  const count = posAttr.count
+
+  const isSkinned = mesh.isSkinnedMesh ||
+    (mesh.skeleton && mesh.skeleton.bones && mesh.skeleton.bones.length > 0)
+
+  const mTransform = new Matrix4().multiplyMatrices(
+    new Matrix4().makeScale(10, 10, 10),
+    new Matrix4().makeRotationX(90 * Math.PI / 180)
+  )
+
+  const positions = new Float32Array(count * 3)
+  const normals = normalAttr ? new Float32Array(count * 3) : null
+
+  for (let i = 0; i < count; i++) {
+    let vertex
+    if (isSkinned) {
+      vertex = bakeSkinnedVertex(mesh, i).applyMatrix4(mesh.matrixWorld)
+    } else {
+      vertex = new Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i))
+        .applyMatrix4(mesh.matrixWorld)
+    }
+    vertex.applyMatrix4(mTransform)
+    positions[i * 3] = vertex.x; positions[i * 3 + 1] = vertex.y; positions[i * 3 + 2] = vertex.z
+
+    if (normalAttr) {
+      let normal
+      if (isSkinned) {
+        normal = bakeSkinnedNormal(mesh, i).transformDirection(mesh.matrixWorld)
+      } else {
+        normal = new Vector3(normalAttr.getX(i), normalAttr.getY(i), normalAttr.getZ(i))
+          .transformDirection(mesh.matrixWorld)
+      }
+      normal.transformDirection(mTransform)
+      normals[i * 3] = normal.x; normals[i * 3 + 1] = normal.y; normals[i * 3 + 2] = normal.z
+    }
+  }
+
+  let indices = geometry.index
+    ? Array.from(geometry.index.array)
+    : Array.from({ length: count }, (_, i) => i)
+  if (mirroredPose) {
+    // Mirrored skeletons flip triangle winding (same correction mirror()
+    // applies to the soup path); swapping index order keeps shared
+    // vertices shared instead of converting to non-indexed.
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      const t = indices[i + 1]; indices[i + 1] = indices[i + 2]; indices[i + 2] = t
+    }
+  }
+
+  // Drop degenerate triangles (collapsed corners from skinning glitches or
+  // the source mesh): invisible, but they poison normals and selection.
+  const kept = []
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i] * 3; const b = indices[i + 1] * 3; const c = indices[i + 2] * 3
+    const ux = positions[b] - positions[a]; const uy = positions[b + 1] - positions[a + 1]; const uz = positions[b + 2] - positions[a + 2]
+    const vx = positions[c] - positions[a]; const vy = positions[c + 1] - positions[a + 1]; const vz = positions[c + 2] - positions[a + 2]
+    const cx = uy * vz - uz * vy; const cy = uz * vx - ux * vz; const cz = ux * vy - uy * vx
+    if (cx * cx + cy * cy + cz * cz >= 1e-12) kept.push(indices[i], indices[i + 1], indices[i + 2])
+  }
+
+  let outNormals = normals
+  if (!outNormals) {
+    // No authored normals: derive smooth per-vertex normals from the baked
+    // indexed geometry (area-weighted, shared vertices stay smooth).
+    outNormals = new Float32Array(count * 3)
+    for (let i = 0; i + 2 < kept.length; i += 3) {
+      const a = kept[i] * 3; const b = kept[i + 1] * 3; const c = kept[i + 2] * 3
+      const ux = positions[b] - positions[a]; const uy = positions[b + 1] - positions[a + 1]; const uz = positions[b + 2] - positions[a + 2]
+      const vx = positions[c] - positions[a]; const vy = positions[c + 1] - positions[a + 1]; const vz = positions[c + 2] - positions[a + 2]
+      const cx = uy * vz - uz * vy; const cy = uz * vx - ux * vz; const cz = ux * vy - uy * vx
+      for (const vi of [a, b, c]) {
+        outNormals[vi] += cx; outNormals[vi + 1] += cy; outNormals[vi + 2] += cz
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      const len = Math.hypot(outNormals[i * 3], outNormals[i * 3 + 1], outNormals[i * 3 + 2])
+      if (len > 0) {
+        outNormals[i * 3] /= len; outNormals[i * 3 + 1] /= len; outNormals[i * 3 + 2] /= len
+      } else {
+        outNormals[i * 3 + 2] = 1
+      }
+    }
+  }
+
+  return {
+    positions,
+    normals: outNormals,
+    uvs: uvAttr ? new Float32Array(uvAttr.array) : null,
+    indices: new Uint32Array(kept)
+  }
+}
+
 export const process = (object3d, smooth, mirroredPose) => {
   const material = new MeshBasicMaterial()
   const group = new Group()

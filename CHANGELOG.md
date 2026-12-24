@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- "Save GLB (materials)" is now a direct exporter (`_direct.glb`): one primitive per HeroForge mesh with its original index buffer/topology, authored normals and UVs (skin/morph baking preserves both), and per-part materials with cropped atlas textures instead of the previous triangle-soup export (which subdivided geometry, expanded to soup, recomputed normals, remapped UVs into atlas rects and matched paints per triangle). Subdivision/offset arguments are ignored for GLB; the STL export is unchanged.
+
 ### Added
 - `herosaver-documenter.user.js`: a standalone debug userscript that walks the
   HeroForge object graph (CK, HF, scene or window) and downloads it as JSON, so

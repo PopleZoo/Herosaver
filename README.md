@@ -30,7 +30,7 @@ Go to the target page and use either the on-page Herosaver panel (bottom-right) 
 **Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
 
-**Save GLB (materials)** exports the model (cube removed) as a `.glb` (glTF binary) split into HeroForge's material families - metal, cloth, skin, hair, leather, gem, bone, ... - each with its own PBR response (metallic/roughness tuned per family) and the shared color atlas. Import it with File → Import → glTF, then each family can get its own shader in Blender.
+**Save GLB (materials)** exports the model (cube removed) as a `.glb` (glTF binary) directly from HeroForge's meshes: one primitive per mesh with its original index buffer, authored normals and UVs preserved (skinning/morphs and the current pose baked in), and a per-part material whose textures are cropped from HeroForge's baked atlases (color, metallic/roughness repacked to glTF packing, emissive, occlusion) plus the paint's own PBR scalars and surface family (`hfSurface` extras). No subdivision or part offsetting is applied — the geometry is the preview geometry. Import it with File → Import → glTF, then each part can get its own shader in Blender.
 
 The GLB export bakes the procedurally generated eye iris/sclera into the eye regions of the atlas (an approximation of the eye shader), so the exported eyes show an iris instead of a flat eyeball.
 

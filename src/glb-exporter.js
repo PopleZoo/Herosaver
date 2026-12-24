@@ -1,20 +1,27 @@
-// Minimal GLB (binary glTF 2.0) writer for the triangle list produced by
-// collectTriangles() in herosaver.js:
+// Minimal GLB (binary glTF 2.0) writer with two entry points:
 //
-//   { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3], normal: [x, y, z],
-//     normals?: [[x, y, z] x3] }   // optional smooth per-corner normals
+//   exportGLBFromTriangles(triangles, opts)
+//     Legacy triangle-soup path. Input is the triangle list produced by
+//     collectTriangles() in herosaver.js:
+//       { material?, vertices: [[x, y, z] x3], uvs?: [[u, v] x3],
+//         normal: [x, y, z], normals?: [[x, y, z] x3] }
+//     Corners sharing position + UV + normal are welded into indexed
+//     vertices. Smooth per-corner normals (when provided) weld across
+//     faces; hard edges and UV seams still split.
 //
-// Two modes:
-//   - single material: pass `images` ({ baseColor, metallicRoughness, sheen })
-//   - one material per group: pass `materials` ([{ name, color?, image? }]) and
-//     every triangle's `material` picks its group. Each group becomes its own
-//     primitive (one Blender material slot per color).
+//   exportDirectGLB(meshes, opts)
+//     Direct path: one primitive per source mesh with its original index
+//     buffer preserved (no welding, no soup expansion).
+//       { name, positions, normals, uvs?, indices, material }
+//     positions/normals are in the exporter's processed Z-up space and are
+//     converted to glTF Y-up here. `material` is a material spec in the
+//     same shape as the groups below (image/metallicRoughness/occlusion/
+//     emissiveMap are PNG data URIs, plus scalar PBR fields and extras).
 //
-// Textures are embedded as PNG data URIs, so the exported .glb is a single
-// file. Corners sharing position + UV + normal are welded into indexed
-// vertices. Smooth per-corner normals (when provided) weld across faces,
-// so the mesh imports smooth-shaded instead of as a flat-shaded triangle
-// soup; hard edges and UV seams still split.
+// In the material-group modes, every triangle's `material` picks its group;
+// each group becomes its own primitive (one Blender material slot per
+// color). Textures are embedded as PNG data URIs, so the exported .glb is
+// a single file. Identical data URIs are only embedded once.
 
 const GLB_MAGIC = 0x46546c67 // 'glTF'
 const JSON_CHUNK = 0x4e4f534a
@@ -33,6 +40,170 @@ const ITEM_SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3 }
 // Rotating -90° about X keeps the winding intact and makes Blender (which
 // converts back to Z-up) show the model upright.
 const toYUp = v => [v[0], v[2], -v[1]]
+
+// Shared binary-chunk/texture/material assembly for both exporters.
+class GlbBuilder {
+  constructor () {
+    this.bufferViews = []
+    this.chunks = []
+    this.accessors = []
+    this.offset = 0
+    this.texturesJson = []
+    this.imagesJson = []
+    this.extensionsUsed = new Set()
+    this.textureByUri = new Map()
+  }
+
+  addView (array, target) {
+    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
+    this.bufferViews.push({ buffer: 0, byteOffset: this.offset, byteLength: bytes.byteLength, target })
+    this.chunks.push(bytes)
+    this.offset = align4(this.offset + bytes.byteLength)
+    return this.bufferViews.length - 1
+  }
+
+  addAccessor (array, target, type, extra = {}) {
+    const view = this.addView(array, target)
+    this.accessors.push({
+      bufferView: view,
+      componentType: FLOAT,
+      count: array.length / ITEM_SIZE[type],
+      type,
+      ...extra
+    })
+    return this.accessors.length - 1
+  }
+
+  addIndexAccessor (indexArray) {
+    const view = this.addView(indexArray, ELEMENT_ARRAY_BUFFER)
+    this.accessors.push({ bufferView: view, componentType: UINT32, count: indexArray.length, type: 'SCALAR' })
+    return this.accessors.length - 1
+  }
+
+  addTexture (uri) {
+    const existing = this.textureByUri.get(uri)
+    if (existing !== undefined) return existing
+    this.imagesJson.push({ uri })
+    this.texturesJson.push({ source: this.imagesJson.length - 1, sampler: 0 })
+    this.textureByUri.set(uri, this.texturesJson.length - 1)
+    return this.texturesJson.length - 1
+  }
+
+  // Material JSON for one group/material spec (shared by both exporters).
+  // The texture already contains the group's colors when present, so
+  // baseColorFactor stays white in that case (it would multiply in).
+  makeMaterial (group) {
+    const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
+    if (group.image) {
+      material.pbrMetallicRoughness.baseColorTexture = { index: this.addTexture(group.image) }
+    } else if (group.color) {
+      material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
+    }
+    if (group.metallicRoughness) {
+      material.pbrMetallicRoughness.metallicRoughnessTexture = { index: this.addTexture(group.metallicRoughness) }
+      material.pbrMetallicRoughness.metallicFactor = 1
+      material.pbrMetallicRoughness.roughnessFactor = 1
+    }
+    if (group.metallic !== undefined) material.pbrMetallicRoughness.metallicFactor = group.metallic
+    if (group.roughness !== undefined) material.pbrMetallicRoughness.roughnessFactor = group.roughness
+    if (group.sheen || group.sheenFactor) {
+      const sheen = material.extensions = material.extensions || {}
+      sheen.KHR_materials_sheen = { sheenRoughnessFactor: 0.5 }
+      if (group.sheen) {
+        sheen.KHR_materials_sheen.sheenColorTexture = { index: this.addTexture(group.sheen) }
+        sheen.KHR_materials_sheen.sheenColorFactor = [1, 1, 1]
+      }
+      if (group.sheenFactor) {
+        const s = group.sheenFactor
+        sheen.KHR_materials_sheen.sheenColorFactor = [s, s, s]
+      }
+      this.extensionsUsed.add('KHR_materials_sheen')
+    }
+    if (group.clearcoat) {
+      material.extensions = material.extensions || {}
+      material.extensions.KHR_materials_clearcoat = {
+        clearcoatFactor: group.clearcoat,
+        clearcoatRoughnessFactor: 0.1
+      }
+      this.extensionsUsed.add('KHR_materials_clearcoat')
+    }
+    if (group.extras) material.extras = group.extras
+    if (group.occlusion) material.occlusionTexture = { index: this.addTexture(group.occlusion) }
+    if (group.alpha !== undefined && group.alpha < 0.999) {
+      // Only the alpha component is ours: the RGB factor may already carry a
+      // tint (or stay white over a base color texture).
+      const pbr = material.pbrMetallicRoughness
+      const factor = pbr.baseColorFactor || [1, 1, 1, 1]
+      pbr.baseColorFactor = [factor[0], factor[1], factor[2], group.alpha]
+      material.alphaMode = 'BLEND'
+    }
+    if (group.emissiveMap) {
+      material.emissiveTexture = { index: this.addTexture(group.emissiveMap) }
+      material.emissiveFactor = group.emissive || [1, 1, 1]
+      if (group.emissiveStrength) {
+        material.extensions = material.extensions || {}
+        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
+        this.extensionsUsed.add('KHR_materials_emissive_strength')
+      }
+    } else if (group.emissive && group.emissive.some(x => x > 0.001)) {
+      material.emissiveFactor = group.emissive
+      if (group.emissiveStrength) {
+        material.extensions = material.extensions || {}
+        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
+        this.extensionsUsed.add('KHR_materials_emissive_strength')
+      }
+    }
+    return material
+  }
+
+  assemble (name, primitives, materialsJson) {
+    const json = {
+      asset: { version: '2.0', generator: 'Herosaver' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, name }],
+      meshes: [{ name, primitives }],
+      materials: materialsJson,
+      buffers: [{ byteLength: this.offset }],
+      bufferViews: this.bufferViews,
+      accessors: this.accessors
+    }
+    if (this.texturesJson.length) {
+      json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }]
+      json.textures = this.texturesJson
+      json.images = this.imagesJson
+    }
+    if (this.extensionsUsed.size) json.extensionsUsed = [...this.extensionsUsed]
+
+    // Assemble the GLB: header + JSON chunk + BIN chunk.
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(json))
+    const jsonLength = align4(jsonBytes.length)
+    const binLength = align4(this.offset)
+    const total = 12 + 8 + jsonLength + 8 + binLength
+
+    const out = new Uint8Array(total)
+    const dv = new DataView(out.buffer)
+    dv.setUint32(0, GLB_MAGIC, true)
+    dv.setUint32(4, 2, true)
+    dv.setUint32(8, total, true)
+    dv.setUint32(12, jsonLength, true)
+    dv.setUint32(16, JSON_CHUNK, true)
+    out.set(jsonBytes, 20)
+    out.fill(0x20, 20 + jsonBytes.length, 20 + jsonLength) // pad JSON with spaces
+
+    let o = 20 + jsonLength
+    dv.setUint32(o, binLength, true)
+    dv.setUint32(o + 4, BIN_CHUNK, true)
+    o += 8
+    let binOffset = 0
+    for (const chunk of this.chunks) {
+      out.set(chunk, o + binOffset)
+      binOffset = align4(binOffset + chunk.byteLength)
+    }
+
+    return out.buffer
+  }
+}
 
 export const exportGLBFromTriangles = (triangles, { images = {}, materials: materialSpecs, name = 'herosaver' } = {}) => {
   // Fallback only: smooth per-corner normals from collectTriangles are
@@ -59,50 +230,12 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     groups = [{ name, image: images.baseColor, metallicRoughness: images.metallicRoughness, sheen: images.sheen, triangles }]
   }
 
-  // Binary chunk.
-  const bufferViews = []
-  const chunks = []
-  let offset = 0
-  const addView = (array, target) => {
-    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
-    bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: bytes.byteLength, target })
-    chunks.push(bytes)
-    offset = align4(offset + bytes.byteLength)
-    return bufferViews.length - 1
-  }
-
-  const accessors = []
-  const addAccessor = (array, target, type, extra = {}) => {
-    const view = addView(array, target)
-    accessors.push({
-      bufferView: view,
-      componentType: FLOAT,
-      count: array.length / ITEM_SIZE[type],
-      type,
-      ...extra
-    })
-    return accessors.length - 1
-  }
+  const builder = new GlbBuilder()
 
   // All groups live in one mesh as separate primitives (one material slot
   // each), so the imported object can be split up in Blender as wanted.
   const primitives = []
   const materialsJson = []
-  const imagesJson = []
-  const texturesJson = []
-  const extensionsUsed = new Set()
-
-  // Identical data URIs (e.g. one shared metallic/roughness atlas across all
-  // color groups) are only embedded once.
-  const textureByUri = new Map()
-  const addTexture = uri => {
-    const existing = textureByUri.get(uri)
-    if (existing !== undefined) return existing
-    imagesJson.push({ uri })
-    texturesJson.push({ source: imagesJson.length - 1, sampler: 0 })
-    textureByUri.set(uri, texturesJson.length - 1)
-    return texturesJson.length - 1
-  }
 
   for (const group of groups) {
     if (!group.triangles.length) continue
@@ -147,78 +280,12 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     })
     const indexArray = new Uint32Array(indices)
 
-    const posAcc = addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max })
-    const nrmAcc = addAccessor(normals, ARRAY_BUFFER, 'VEC3')
-    const uvAcc = addAccessor(texcoords, ARRAY_BUFFER, 'VEC2')
-    const idxView = addView(indexArray, ELEMENT_ARRAY_BUFFER)
-    accessors.push({ bufferView: idxView, componentType: UINT32, count: indexArray.length, type: 'SCALAR' })
-    const idxAcc = accessors.length - 1
+    const posAcc = builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max })
+    const nrmAcc = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
+    const uvAcc = builder.addAccessor(texcoords, ARRAY_BUFFER, 'VEC2')
+    const idxAcc = builder.addIndexAccessor(indexArray)
 
-    const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
-    let baseTextureIndex = null
-    if (group.image) {
-      // The texture already contains the group's colors; baseColorFactor would
-      // be multiplied into it and darken everything, so it stays white.
-      baseTextureIndex = addTexture(group.image)
-      material.pbrMetallicRoughness.baseColorTexture = { index: baseTextureIndex }
-    } else if (group.color) {
-      material.pbrMetallicRoughness.baseColorFactor = [group.color[0], group.color[1], group.color[2], 1]
-    }
-    if (group.metallicRoughness) {
-      material.pbrMetallicRoughness.metallicRoughnessTexture = { index: addTexture(group.metallicRoughness) }
-      material.pbrMetallicRoughness.metallicFactor = 1
-      material.pbrMetallicRoughness.roughnessFactor = 1
-    }
-    if (group.metallic !== undefined) material.pbrMetallicRoughness.metallicFactor = group.metallic
-    if (group.roughness !== undefined) material.pbrMetallicRoughness.roughnessFactor = group.roughness
-    if (group.sheen || group.sheenFactor) {
-      const sheen = material.extensions = material.extensions || {}
-      sheen.KHR_materials_sheen = { sheenRoughnessFactor: 0.5 }
-      if (group.sheen) {
-        sheen.KHR_materials_sheen.sheenColorTexture = { index: addTexture(group.sheen) }
-        sheen.KHR_materials_sheen.sheenColorFactor = [1, 1, 1]
-      }
-      if (group.sheenFactor) {
-        const s = group.sheenFactor
-        sheen.KHR_materials_sheen.sheenColorFactor = [s, s, s]
-      }
-      extensionsUsed.add('KHR_materials_sheen')
-    }
-    if (group.clearcoat) {
-      material.extensions = material.extensions || {}
-      material.extensions.KHR_materials_clearcoat = {
-        clearcoatFactor: group.clearcoat,
-        clearcoatRoughnessFactor: 0.1
-      }
-      extensionsUsed.add('KHR_materials_clearcoat')
-    }
-    if (group.extras) material.extras = group.extras
-    if (group.occlusion) material.occlusionTexture = { index: addTexture(group.occlusion) }
-    if (group.alpha !== undefined && group.alpha < 0.999) {
-      // Only the alpha component is ours: the RGB factor may already carry a
-      // tint (or stay white over a base color texture).
-      const pbr = material.pbrMetallicRoughness
-      const factor = pbr.baseColorFactor || [1, 1, 1, 1]
-      pbr.baseColorFactor = [factor[0], factor[1], factor[2], group.alpha]
-      material.alphaMode = 'BLEND'
-    }
-    if (group.emissiveMap) {
-      material.emissiveTexture = { index: addTexture(group.emissiveMap) }
-      material.emissiveFactor = group.emissive || [1, 1, 1]
-      if (group.emissiveStrength) {
-        material.extensions = material.extensions || {}
-        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
-        extensionsUsed.add('KHR_materials_emissive_strength')
-      }
-    } else if (group.emissive && group.emissive.some(x => x > 0.001)) {
-      material.emissiveFactor = group.emissive
-      if (group.emissiveStrength) {
-        material.extensions = material.extensions || {}
-        material.extensions.KHR_materials_emissive_strength = { emissiveStrength: group.emissiveStrength }
-        extensionsUsed.add('KHR_materials_emissive_strength')
-      }
-    }
-    materialsJson.push(material)
+    materialsJson.push(builder.makeMaterial(group))
 
     primitives.push({
       attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
@@ -227,49 +294,51 @@ export const exportGLBFromTriangles = (triangles, { images = {}, materials: mate
     })
   }
 
-  const json = {
-    asset: { version: '2.0', generator: 'Herosaver' },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, name }],
-    meshes: [{ name, primitives }],
-    materials: materialsJson,
-    buffers: [{ byteLength: offset }],
-    bufferViews,
-    accessors
+  return builder.assemble(name, primitives, materialsJson)
+}
+
+// Direct export: meshes keep their original index buffers and authored
+// normals/UVs (baked by the caller into processed Z-up space). No welding
+// or soup expansion, so topology, seams and sharp features survive intact.
+// meshData: { name, positions, normals, uvs?, indices, material }
+export const exportDirectGLB = (meshes, { name = 'herosaver' } = {}) => {
+  const builder = new GlbBuilder()
+  const primitives = []
+  const materialsJson = []
+
+  for (const md of meshes) {
+    if (!md.indices || !md.indices.length) continue
+
+    const vertCount = md.positions.length / 3
+    const positions = new Float32Array(vertCount * 3)
+    const normals = md.normals ? new Float32Array(vertCount * 3) : null
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < vertCount; i++) {
+      const p = toYUp([md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]])
+      positions.set(p, i * 3)
+      for (let k = 0; k < 3; k++) {
+        if (p[k] < min[k]) min[k] = p[k]
+        if (p[k] > max[k]) max[k] = p[k]
+      }
+      if (normals) {
+        normals.set(toYUp([md.normals[i * 3], md.normals[i * 3 + 1], md.normals[i * 3 + 2]]), i * 3)
+      }
+    }
+
+    const attributes = { POSITION: builder.addAccessor(positions, ARRAY_BUFFER, 'VEC3', { min, max }) }
+    if (normals) attributes.NORMAL = builder.addAccessor(normals, ARRAY_BUFFER, 'VEC3')
+    if (md.uvs) attributes.TEXCOORD_0 = builder.addAccessor(new Float32Array(md.uvs), ARRAY_BUFFER, 'VEC2')
+    const idxAcc = builder.addIndexAccessor(new Uint32Array(md.indices))
+
+    materialsJson.push(builder.makeMaterial(md.material))
+
+    primitives.push({
+      attributes,
+      indices: idxAcc,
+      material: materialsJson.length - 1
+    })
   }
-  if (texturesJson.length) {
-    json.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }]
-    json.textures = texturesJson
-    json.images = imagesJson
-  }
-  if (extensionsUsed.size) json.extensionsUsed = [...extensionsUsed]
 
-  // Assemble the GLB: header + JSON chunk + BIN chunk.
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(json))
-  const jsonLength = align4(jsonBytes.length)
-  const binLength = align4(offset)
-  const total = 12 + 8 + jsonLength + 8 + binLength
-
-  const out = new Uint8Array(total)
-  const dv = new DataView(out.buffer)
-  dv.setUint32(0, GLB_MAGIC, true)
-  dv.setUint32(4, 2, true)
-  dv.setUint32(8, total, true)
-  dv.setUint32(12, jsonLength, true)
-  dv.setUint32(16, JSON_CHUNK, true)
-  out.set(jsonBytes, 20)
-  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonLength) // pad JSON with spaces
-
-  let o = 20 + jsonLength
-  dv.setUint32(o, binLength, true)
-  dv.setUint32(o + 4, BIN_CHUNK, true)
-  o += 8
-  let binOffset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, o + binOffset)
-    binOffset = align4(binOffset + chunk.byteLength)
-  }
-
-  return out.buffer
+  return builder.assemble(name, primitives, materialsJson)
 }
