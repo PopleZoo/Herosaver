@@ -663,6 +663,34 @@ const dropCubeShells = directMeshes => {
     }
     for (const dm of directMeshes) dm.baked.indices = new Uint32Array(keptIdx.get(dm) || [])
   }
+  // Compact away vertices no kept triangle references (the dropped cube's
+  // corners): left in place they poison the GLB accessor bounds (span
+  // ~12000 around a ~5-unit figure) even though no triangle renders.
+  for (const dm of directMeshes) {
+    const b = dm.baked
+    if (!b.indices.length || !b.positions) continue
+    const vertCount = Math.floor(b.positions.length / 3)
+    const remap = new Int32Array(vertCount).fill(-1)
+    const order = []
+    for (const vi of b.indices) {
+      if (remap[vi] < 0) { remap[vi] = order.length; order.push(vi) }
+    }
+    if (order.length === vertCount) continue
+    const slice = (arr, size) => {
+      if (!arr) return arr
+      const out = new arr.constructor(order.length * size)
+      for (let n = 0; n < order.length; n++) {
+        const o = order[n] * size
+        for (let k = 0; k < size; k++) out[n * size + k] = arr[o + k]
+      }
+      return out
+    }
+    b.positions = slice(b.positions, 3)
+    b.normals = slice(b.normals, 3)
+    b.uvs = slice(b.uvs, 2)
+    b.tangents = slice(b.tangents, 4)
+    b.indices = Uint32Array.from(b.indices, vi => remap[vi])
+  }
 }
 
 // Atlas crop helpers (top level: shared by both exporters). Crops are
@@ -1136,13 +1164,14 @@ const makePaintHelpers = () => {
   return { paintDef, surfaceNameOf, meshPaintIds, paintEntry }
 }
 
-// Export the character exactly as the preview scene holds it: one primitive
-// per mesh with verbatim attributes (skinning/morphs baked for pose only —
-// no process transform, no subdivision, no UV remapping/inset, no crops,
-// no paint splitting), and one material per mesh sampling the shared baked
-// atlases through the mesh's own uvPosScl rect via KHR_texture_transform —
-// the same sampling HeroForge's shader performs. The only remaining
-// conversions are the ones glTF itself requires: world-space bake (node
+// Export the character with exact geometry and direct-exporter materials:
+// one primitive per mesh with verbatim attributes (skinning/morphs baked
+// for pose only — no process transform, no subdivision, no part offset,
+// no paint splitting), and one material per mesh whose textures are
+// cropped from the baked atlases by the mesh's own uvPosScl rect (the
+// direct exporter's treatment: decals/paint detail read far better
+// cropped in Blender than sampled from the shared atlas at minification).
+// The other glTF-required conversions remain: world-space bake (node
 // transforms flattened), Z-up to Y-up, and physical-atlas channel repack.
 window.saveGlbExact = async () => {
   refreshCharacter()
@@ -1154,34 +1183,10 @@ window.saveGlbExact = async () => {
   const mirroredPose = !!character.data.mirroredPose
   const atlases = await prepareAtlases()
   if (!atlases) return
-  const { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  const { canvas, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  let { physicalCanvas, physicalPixels } = atlases
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
-
-  // Shared atlas textures (whole canvases). Physical is repacked once for
-  // glTF channel conventions (HF: R=roughness, G=metalness).
-  const colorUrl = canvas.toDataURL('image/png')
-  let physicalUrl = null
-  if (physicalCanvas) {
-    const pc = document.createElement('canvas')
-    pc.width = physicalCanvas.width
-    pc.height = physicalCanvas.height
-    const pctx = pc.getContext('2d')
-    pctx.drawImage(physicalCanvas, 0, 0)
-    const image = pctx.getImageData(0, 0, pc.width, pc.height)
-    const data = image.data
-    for (let i = 0; i < data.length; i += 4) {
-      const rough = data[i]
-      const metal = data[i + 1]
-      data[i] = 255
-      data[i + 1] = rough === 0 && metal === 0 ? 255 : rough
-      data[i + 2] = metal
-      data[i + 3] = 255
-    }
-    pctx.putImageData(image, 0, 0)
-    physicalUrl = pc.toDataURL('image/png')
-  }
-  const occlusionUrl = occlusionCanvas ? occlusionCanvas.toDataURL('image/png') : null
 
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
   character.updateMatrixWorld(true)
@@ -1219,49 +1224,175 @@ window.saveGlbExact = async () => {
 
   dropCubeShells(directMeshes)
 
-  // Face-sampled degenerate-physical check (see direct exporter): if the
-  // physical atlas is constant rough~1/metal~0 at actual face UVs, drop
-  // the texture and let paint scalars drive PBR.
-  if (physicalPixels && physicalUrl) {
-    let sr = 0; let sg = 0; let sn = 0
+  // Mean metalness/roughness over a mesh's triangles, sampled from the raw
+  // physical atlas at the triangles' atlas UVs.
+  const meshStats = dm => {
+    if (!physicalPixels || !dm.baked.uvs || !dm.rect) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    let metal = 0
+    let rough = 0
+    let n = 0
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      let u = 0
+      let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      u /= 3; v /= 3
+      if (rect) { u = rect[0] + u * rect[2]; v = rect[1] + v * rect[3] }
+      const x = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
+      const y = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
+      const o = (y * pw + x) * 4
+      rough += physicalPixels[o]
+      metal += physicalPixels[o + 1]
+      n++
+    }
+    return n ? { meanMetal: metal / n / 255, meanRough: rough / n / 255 } : null
+  }
+
+  // Face-sampled degenerate-physical check: if every checked mesh samples
+  // rough~1/metal~0, the physical target is not a usable map in this
+  // packing — drop it and let paint scalars drive PBR.
+  if (physicalPixels) {
+    let checked = 0
+    let degenerate = 0
     for (const dm of directMeshes) {
-      if (!dm.baked.uvs || !dm.rect) continue
-      const { uvs, indices } = dm.baked
-      const rect = dm.rect
-      const step = Math.max(3, Math.floor(indices.length / 600) * 3)
-      for (let i = 0; i + 2 < indices.length && sn < 200000; i += step) {
-        let u = 0; let v = 0
-        for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
-        const au = rect[0] + (u / 3) * rect[2]
-        const av = rect[1] + (v / 3) * rect[3]
-        const x = Math.min(pw - 1, Math.max(0, Math.floor(au * pw)))
-        const y = Math.min(ph - 1, Math.max(0, Math.floor(av * ph)))
-        const o = (y * pw + x) * 4
-        sr += physicalPixels[o]; sg += physicalPixels[o + 1]; sn++
+      const s = meshStats(dm)
+      if (!s) continue
+      checked++
+      if (s.meanRough > 0.97 && s.meanMetal < 0.03) degenerate++
+    }
+    if (checked && degenerate === checked) {
+      console.warn(`[Herosaver exact] physical atlas is degenerate at face UVs (${checked}/${checked} meshes rough~1/metal~0) - falling back to paint scalar PBR`)
+      physicalCanvas = null
+      physicalPixels = null
+    }
+  }
+
+  // Dominant paint per mesh (mean atlas colour, brightness-normalised):
+  // entries[0] is arbitrary object-key order, and multi-paint meshes need
+  // the paint that actually covers most of the surface for alpha/PBR.
+  const colorData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const dominantPaint = (dm, entries) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.length) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    let sr = 0; let sg = 0; let sb = 0; let n = 0
+    const step = Math.max(3, Math.floor(indices.length / 9000) * 3)
+    for (let i = 0; i + 2 < indices.length; i += step) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      sr += colorData[o]; sg += colorData[o + 1]; sb += colorData[o + 2]; n++
+    }
+    if (!n) return null
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const meanN = norm([sr / n / 255, sg / n / 255, sb / n / 255])
+    let best = null
+    let bestD = Infinity
+    for (const e of entries) {
+      if (!e.stops || !e.stops.length) continue
+      for (const stop of e.stops) {
+        const sn = norm(stop)
+        const d = Math.hypot(meanN[0] - sn[0], meanN[1] - sn[1], meanN[2] - sn[2])
+        if (d < bestD) { bestD = d; best = e }
       }
     }
-    if (sn && sr / sn > 248 && sg / sn < 8) {
-      console.warn(`[Herosaver exact] physical atlas is degenerate at face UVs (mean R=${(sr / sn).toFixed(1)}, G=${(sg / sn).toFixed(1)}) - using paint scalar PBR`)
-      physicalUrl = null
-    }
+    return best
   }
 
   const meshDatas = []
   for (const dm of directMeshes) {
     if (!dm.baked.indices.length) continue
     const entries = meshPaintIds(dm.name).map(paintEntry)
-    const pbr = entries[0] || null
-    if (dm.baked.uvs && !dm.rect) {
-      console.warn(`[Herosaver exact] no atlas rect for mesh "${dm.name}" - sampling the whole atlas untransformed`)
+    const stats = meshStats(dm)
+    const meanMetal = stats ? stats.meanMetal : 0
+    const isMetalResponse = meanMetal >= 0.4
+    // Eyeballs only (eyeL/eyeR/eye names) — /^eye/ also caught eyebrows.
+    const isEye = dm.name === 'eyeL' || dm.name === 'eyeR' || /^eyes?$/i.test(dm.name)
+    const isTeeth = /teeth/i.test(dm.name)
+    let pbr = null
+    if (isEye) {
+      const fp = familyPbr('eyes')
+      pbr = { name: 'eyes', surface: 'eye', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else if (isTeeth) {
+      const fp = familyPbr('teeth')
+      pbr = { name: 'teeth', surface: 'teeth', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else {
+      pbr = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
     }
-    const primaryAlpha = pbr ? pbr.alpha : 1
-    const transform = dm.rect || undefined
-    // Per-mesh emissive (direct exporter's recipe, which read better in
-    // Blender): normalized rect crop (dim bake masks boosted per-crop so
-    // veins/tentacles register), tinted by the strongest paint emissive on
-    // this mesh; scalar fallback only when no usable glow texels exist.
-    const emissiveEl = dm.rect ? cropCanvas(emissiveCanvas, dm.rect, 'emissive', false, true) : null
-    const emissiveMapUrl = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true) : null
+    if (!pbr) {
+      const family = meanMetal >= 0.6 ? 'metal' : (stats && stats.meanRough >= 0.75 ? 'cloth' : 'plastic')
+      const fp = familyPbr(family)
+      pbr = { name: family, surface: family, metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    }
+    const primaryAlpha = pbr.alpha !== undefined ? pbr.alpha : 1
+    const hasUv = !!dm.baked.uvs
+    if (hasUv && !dm.rect) {
+      console.warn(`[Herosaver exact] no atlas rect for mesh "${dm.name}" - using flat paint colour fallback`)
+    }
+
+    // --- Textures: per-mesh crops from the baked atlases (direct exporter's
+    // material treatment — decals/paint detail survive Blender's mip
+    // filtering far better cropped than sampled from the shared atlas,
+    // where neighbouring rects bleed into each part at minification).
+    // Geometry stays exact: one primitive per mesh, verbatim indices/UVs
+    // (half-texel inset only, below). No paint splitting, no offset.
+    const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
+    let baseImage = null
+    let croppedBase = false
+    if (colorEl && !canvasIsBlack(colorEl)) {
+      baseImage = cropUrl(canvas, dm.rect, 'color')
+      croppedBase = true
+    } else if (colorEl) {
+      // All-black colour crop (e.g. the base disc): design lives in alpha,
+      // else fall back to a shader texture uniform, then flat paint colour.
+      const decoded = decodeAlphaPatternCrop(colorEl)
+      baseImage = decoded || altTextureDataUrl(dm.mesh)
+    } else if (hasUv) {
+      baseImage = altTextureDataUrl(dm.mesh)
+    }
+    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
+    const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
+    const normalUrl = normalMapDataUrl(dm.mesh)
+
+    // Half-texel UV inset for cropped base textures: authored UVs can
+    // overshoot 0..1 slightly, and mip filtering at the crop edge would
+    // otherwise fringe. Only when the base is an atlas crop.
+    let exportUvs = dm.baked.uvs
+    if (exportUvs && croppedBase) {
+      exportUvs = new Float32Array(dm.baked.uvs)
+      const insetU = colorEl.width > 1 ? 0.5 / colorEl.width : 0
+      const insetV = colorEl.height > 1 ? 0.5 / colorEl.height : 0
+      for (let k = 0; k < exportUvs.length; k += 2) {
+        const u = Math.min(1, Math.max(0, exportUvs[k]))
+        const v = Math.min(1, Math.max(0, exportUvs[k + 1]))
+        exportUvs[k] = insetU + u * (1 - 2 * insetU)
+        exportUvs[k + 1] = insetV + v * (1 - 2 * insetV)
+      }
+    }
+
+    // Emissive: raw rect crop at authored intensity (texels already carry
+    // colour; white factor) — the preview shader's verbatim behaviour.
+    // Exception: sparse dim glow zones (veins, thin tentacle lines:
+    // coverage>16 texels under 25% of the crop, p99 in the dim range) get
+    // the normalized crop so they register at all. Broad washes (cape,
+    // clothing glow gradients, face rect) stay verbatim — normalizing
+    // those blew whole garments to mint slabs at strength 3.
     let emissiveFactor = [1, 1, 1]
     let bestLum = -1
     for (const e of entries) {
@@ -1269,26 +1400,32 @@ window.saveGlbExact = async () => {
       const lum = Math.max(...e.emissive)
       if (lum > bestLum) { bestLum = lum; emissiveFactor = e.emissive }
     }
-    const emissiveStrengthVal = emissiveMapUrl ? 3.0 : (bestLum >= 0 ? 1.0 : undefined)
-    // Base image: shared atlas via transform when a rect exists; a black
-    // rect falls back to a shader texture uniform, then flat paint colour.
-    let baseImage = dm.rect ? colorUrl : null
-    let baseTransform = transform
-    if (dm.rect) {
-      const rectEl = cropCanvas(canvas, dm.rect, 'color')
-      if (rectEl && canvasIsBlack(rectEl)) {
-        const decoded = decodeAlphaPatternCrop(rectEl)
-        if (decoded) {
-          baseImage = decoded
-          baseTransform = undefined
-        } else {
-          const alt = altTextureDataUrl(dm.mesh)
-          if (alt) { baseImage = alt; baseTransform = undefined } else { baseImage = null }
-        }
+    const emissiveEl = hasUv ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
+    let emissiveMapUrl = null
+    let emissiveStrengthVal = undefined
+    if (emissiveEl && emissiveCropUsable(emissiveEl)) {
+      const data = emissiveEl.getContext('2d').getImageData(0, 0, emissiveEl.width, emissiveEl.height).data
+      const vals = []
+      for (let k = 0; k < data.length; k += 16) vals.push(Math.max(data[k], data[k + 1], data[k + 2]))
+      vals.sort((a, b) => a - b)
+      const p99 = vals.length ? (vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.99))] || 0) : 0
+      const coverage = vals.length ? vals.filter(v => v > 16).length / vals.length : 0
+      if (coverage <= 0.25 && p99 >= 16 && p99 < 200) {
+        emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive', false, true)
+        if (bestLum < 0) emissiveFactor = [1, 1, 1]
+        emissiveStrengthVal = 2.0
+      } else {
+        emissiveMapUrl = cropUrl(emissiveCanvas, dm.rect, 'emissive')
+        emissiveFactor = [1, 1, 1]
+        emissiveStrengthVal = 1.0
       }
+    } else if (bestLum >= 0) {
+      // Scalar-only glow (no usable texels): whole-mesh paint emissive.
+      emissiveStrengthVal = 1.0
     }
+
     let flatColor = null
-    if (!baseImage && pbr?.stops?.length) {
+    if (!baseImage && pbr.stops && pbr.stops.length) {
       const mid = pbr.stops[Math.min(1, pbr.stops.length - 1)]
       const srgbToLinear = c => {
         c = Math.min(1, Math.max(0, c))
@@ -1302,29 +1439,26 @@ window.saveGlbExact = async () => {
       positions: dm.baked.positions,
       normals: dm.baked.normals,
       tangents: dm.baked.tangents,
-      uvs: dm.baked.uvs,
+      uvs: exportUvs,
       indices: dm.baked.indices,
       material: {
         name: dm.name,
         image: baseImage || undefined,
-        imageTransform: baseTransform,
         color: flatColor || undefined,
         metallicRoughness: physicalUrl || undefined,
-        metallicRoughnessTransform: transform,
-        metallic: physicalUrl ? 1 : (pbr ? pbr.metallic : 0),
-        roughness: physicalUrl ? 1 : (pbr ? pbr.roughness : 0.6),
-        clearcoat: pbr?.clearcoat,
-        sheenFactor: pbr?.sheen,
+        metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(pbr.metallic, 0.8) : Math.min(pbr.metallic, 0.2)) : pbr.metallic),
+        roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(pbr.roughness, 0.35) : Math.max(pbr.roughness, 0.5)) : pbr.roughness),
+        clearcoat: pbr.clearcoat,
+        sheenFactor: pbr.sheen,
         alphaMode: primaryAlpha < 0.5 ? 'BLEND' : undefined,
         occlusion: occlusionUrl || undefined,
-        occlusionTransform: transform,
-        normalMap: normalMapDataUrl(dm.mesh) || undefined,
+        normalMap: normalUrl || undefined,
         extras: {
-          hfSurface: pbr?.surface || undefined,
+          hfSurface: pbr.surface || undefined,
           hfAlpha: primaryAlpha < 0.999 ? +primaryAlpha.toFixed(3) : undefined,
           hfEmissiveStrength: emissiveStrengthVal,
           hfMeshName: dm.name,
-          hfPaintName: pbr?.name || undefined,
+          hfPaintName: pbr.name || undefined,
           hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
         },
         emissive: emissiveStrengthVal ? emissiveFactor : undefined,
