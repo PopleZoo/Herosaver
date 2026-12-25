@@ -2165,14 +2165,15 @@ window.saveGlbExact = async () => {
           // uniform rough 0.25 (all metal mats in the families file
           // share it, regardless of def rough stops). Breast plates get
           // their metal from the split Gun Metal regions, straps stay
-          // leather-matte. Sheen stays per-texel tinted
-          // (probe-verified HF packing, better than families' grey).
-          metallic: rpbr.metallic,
+          // leather-matte. Sheen is the families grey scalar (per-texel
+          // sheen texels sparkled on hair/armour in comparison renders).
+          // Metallic falls back to face-sampled texel metalness when a
+          // metal-surface paint def carries no metal value (paint_37:
+          // def metal 0 but families scalar 0.3 from bake texels).
+          metallic: (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic,
           roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
           clearcoat: rpbr.clearcoat,
-          sheen: useSheenTex ? sheenUrl : undefined,
-          sheenColorFactor: useSheenTex ? sheenTint : undefined,
-          sheenFactor: useSheenTex ? undefined : rpbr.sheen,
+          sheenFactor: rpbr.sheen,
           alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
