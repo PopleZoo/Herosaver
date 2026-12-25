@@ -354,6 +354,21 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
 
+// Dielectric specular (F0) per surface, as KHR_materials_specular factors.
+// Calibrated from the removed Blender plugin's per-surface specular table
+// (its values were Blender Specular IOR Levels; glTF factor = level x 2).
+// Phase-0 toggles proved default F0 (factor 1.0) washes leather straps
+// beige-grey and veins armour folds in env lighting; HF matte families
+// have near-zero env specular. Metal/plastic/glass/eye keep full gloss.
+const SPECULAR_FACTOR = {
+  skin: 0.08, fur: 0, hair: 0.2, cloth: 0, leather: 0.2, metal: 0.6,
+  bone: 0.2, eye: 1, teeth: 1, gem: 1, glass: 1, flame: 0, paint: 0.2,
+  wood: 0.2, stone: 0.2, plastic: 1, paper: 0, rubber: 0.2, water: 1,
+  plant: 0.2, food: 0.2, wax: 0.2, special: 0.2, misc: 0.2, generic: 0.2,
+  unpainted: 0.2
+}
+const specularFactorFor = surface => (surface && SPECULAR_FACTOR[surface] !== undefined) ? SPECULAR_FACTOR[surface] : 0.2
+
 // Surfaces that are actually see-through in HeroForge: every paint with a real
 // alpha below 1 belongs to one of these (gems, potions/stained glass, flames).
 // Other paints carry alpha values for the preview renderer but are drawn
@@ -1687,7 +1702,7 @@ window.saveGlbExact = async () => {
           // (strand facets otherwise mirror the env as molten chrome;
           // HF shades hair matte with soft sheen only).
           clearcoat: surf === 'hair' ? 0 : (isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat),
-          specularFactor: surf === 'hair' ? 0.2 : undefined,
+          specularFactor: specularFactorFor(surf),
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
