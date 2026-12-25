@@ -1493,7 +1493,7 @@ window.saveGlbExact = async () => {
     // them (Eloise transparent arm at 8.5% collapsed to opaque bronze).
     const alphas = entries.map(e => (e.alpha === undefined || e.alpha === null) ? 1 : e.alpha)
     const mixedAlpha = alphas.some(a => a < 0.5) && alphas.some(a => a >= 0.5)
-    if (!mixedAlpha && sharedEdges && transitions / sharedEdges > 0.05) {
+    if (!mixedAlpha && sharedEdges && transitions / sharedEdges > 0.25) {
       console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
@@ -1569,25 +1569,10 @@ window.saveGlbExact = async () => {
     // there; the metallicRoughness repack dropped A, so sheen is built
     // from the raw physical pixels instead — see sheenCropUrl).
     const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
-    // Body meshes keep the physical texture: their metal paint zones
-    // (breast plates) are texel-level in the same mesh as leather/cloth
-    // zones (straps) — scalar-per-region PBR can't make plates metal
-    // while straps stay matte in one material. Full metalness texels
-    // (no scaling) so plates read as metal like the families Gun Metal
-    // zones; strap texels carry high roughness + zero metalness.
-    const isBodyMesh = dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge'
-    // Small kit meshes (collar clasps, buckles): colour-matched paint
-    // splits assign metal/cloth regions differently on mirrored sides
-    // (light-grey pieces on opposing sides of the pairs). Keep the
-    // physical texture (bake zones are symmetric) and don't split.
-    const isSmallKit = /^k_\d+$/.test(dm.name) && dm.baked.indices.length / 3 < 3000
-    // Small kits: uniform roughness 90 (0.35) + metalness texels x0.3 —
-    // mirrored pairs bake with asymmetric gloss zones (one side glossy
-    // rough~0.28 mirrors silver, the other matte rough~0.68 shows
-    // brass/blue diffuse); shared shiny roughness symmetrizes them,
-    // and 0.55 metalness keeps diffuse brass/blue colour visible
-    // through the shine (full metalness washed to plain light grey).
-    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, isSmallKit ? 0.12 : 0.35, isSmallKit ? 90 : 0) : null
+    // No metallicRoughness texture anywhere (families recipe): scalar
+    // PBR per paint region below. Per-texel metalness/roughness variation
+    // was the streak/asymmetry source (mirrored bake islands differ);
+    // families prims carry one scalar metal/rough per paint zone.
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
@@ -1636,7 +1621,7 @@ window.saveGlbExact = async () => {
     // it only introduces clearcoat/sheen discontinuities that read as
     // cracked plates along the jaw/beard (Eloise face: 9 regions).
     const isFace = dm.name === 'face' || dm.name === 'faceUpper'
-    if (!isEye && !isTeeth && !isFace && !isSmallKit && entries.length > 1) {
+    if (!isEye && !isTeeth && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
@@ -1691,16 +1676,16 @@ window.saveGlbExact = async () => {
           // Families scalar PBR (official families export recipe,
           // user-verified smoother in Blender): metallic/roughness/
           // clearcoat are per-paint scalars from the paint defs (or
-          // family fallback), no MR/normal/occlusion textures — texel-
-          // driven specular variation was the streak/molten-chrome
-          // source. Exception: body meshes keep the physical texture
-          // (above) so metal breast-plate zones stay metal while strap
-          // zones stay matte within the same mesh. Sheen stays per-texel
-          // tinted (probe-verified HF packing, better than families'
-          // grey scalar sheen).
-          metallic: physicalUrl ? 1 : rpbr.metallic,
-          roughness: physicalUrl ? 1 : rpbr.roughness,
-          metallicRoughness: physicalUrl || undefined,
+          // family fallback), no MR/normal/occlusion textures anywhere
+          // — texel-driven specular variation was the streak/molten-
+          // chrome source. Metal-surface paints get the families'
+          // uniform rough 0.25 (all metal mats in the families file
+          // share it, regardless of def rough stops). Breast plates get
+          // their metal from the split Gun Metal regions, straps stay
+          // leather-matte. Sheen stays per-texel tinted
+          // (probe-verified HF packing, better than families' grey).
+          metallic: rpbr.metallic,
+          roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
           clearcoat: rpbr.clearcoat,
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
