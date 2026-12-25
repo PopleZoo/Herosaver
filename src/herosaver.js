@@ -734,11 +734,11 @@ const dropCubeShells = directMeshes => {
 // cached per source canvas (WeakMap) + rect + label: many parts share
 // rects, and the GLB builder also dedupes identical data URIs.
 const cropCache = new WeakMap()
-const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false) => {
+const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112) => {
   if (!src || !rect) return null
   let perSrc = cropCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropCache.set(src, perSrc) }
-  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' + roughFloor : '') + (normalizeEmissive ? '|norm' : '')
   if (perSrc.has(key)) return perSrc.get(key)
   const [ox, oy, sx, sy] = rect
   // Canvas rows run v=0 at the top for read-back atlases (see
@@ -768,7 +768,7 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
       const rough = data[k]
       const metal = data[k + 1]
       data[k] = 255
-      data[k + 1] = rough === 0 && metal === 0 ? 255 : Math.max(rough, 112)
+      data[k + 1] = rough === 0 && metal === 0 ? 255 : Math.max(rough, roughFloor)
       data[k + 2] = metal
       data[k + 3] = 255
     }
@@ -784,12 +784,12 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
 }
 
 const cropUrlCache = new WeakMap()
-const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false) => {
-  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive)
+const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112) => {
+  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor)
   if (!el) return null
   let perSrc = cropUrlCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropUrlCache.set(src, perSrc) }
-  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' + roughFloor : '') + (normalizeEmissive ? '|norm' : '')
   if (!perSrc.has(key)) perSrc.set(key, el.toDataURL('image/png'))
   return perSrc.get(key)
 }
@@ -1495,7 +1495,11 @@ window.saveGlbExact = async () => {
     } else if (hasUv) {
       baseImage = altTextureDataUrl(dm.mesh)
     }
-    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
+    // Roughness floor by surface: epoxy gloss (0.44) for metal/plastic/
+    // transparent, matte (0.7) for leather/cloth/skin/hair so those read
+    // as matte painted surfaces, not plastic (user feedback).
+    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || primaryAlpha < 0.5) ? 112 : 179
+    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
     // Mean alpha of the colour crop: if mostly opaque, transparent
