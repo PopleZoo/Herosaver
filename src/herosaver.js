@@ -672,6 +672,34 @@ const dropCubeShells = directMeshes => {
     }
     for (const dm of directMeshes) dm.baked.indices = new Uint32Array(keptIdx.get(dm) || [])
   }
+  // Drop zero-area triangles: HeroForge meshes carry collapsed hidden
+  // shells (thousands of verts coincident at anchor points on the torso —
+  // bodyUpper/mesh_14 in the Luci bust, same clusters exist in official
+  // exports). Those triangles render nothing but bloat the file and leave
+  // anchor verts for the compaction below to clean up.
+  {
+    let droppedDegen = 0
+    for (const dm of directMeshes) {
+      const b = dm.baked
+      if (!b.indices.length || !b.positions) continue
+      const kept = []
+      for (let t = 0; t < b.indices.length; t += 3) {
+        const pa = b.indices[t] * 3
+        const pb = b.indices[t + 1] * 3
+        const pc = b.indices[t + 2] * 3
+        const d2 = (i, j) => {
+          const dx = b.positions[i] - b.positions[j]
+          const dy = b.positions[i + 1] - b.positions[j + 1]
+          const dz = b.positions[i + 2] - b.positions[j + 2]
+          return dx * dx + dy * dy + dz * dz
+        }
+        if (d2(pa, pb) < 1e-12 || d2(pb, pc) < 1e-12 || d2(pc, pa) < 1e-12) { droppedDegen++; continue }
+        kept.push(b.indices[t], b.indices[t + 1], b.indices[t + 2])
+      }
+      if (kept.length !== b.indices.length) b.indices = new Uint32Array(kept)
+    }
+    if (droppedDegen) console.log(`[Herosaver] dropped ${droppedDegen} degenerate (zero-area) triangles`)
+  }
   // Compact away vertices no kept triangle references (the dropped cube's
   // corners): left in place they poison the GLB accessor bounds (span
   // ~12000 around a ~5-unit figure) even though no triangle renders.
@@ -1233,6 +1261,23 @@ window.saveGlbExact = async () => {
   })
 
   dropCubeShells(directMeshes)
+
+  // Lift small overlay/decal shells (mesh_* patches under 3000 tris: neck
+  // tattoos, face paint) a hair along their normals. At exact vertices
+  // these sit within ~1e-3 of the skin and fragment into black shards
+  // where they dip under it (Luci neck/jaw). 0.004 raw units is ~0.1% of
+  // figure height — invisible on silhouettes, and core anatomy meshes
+  // (face, bodyUpper, hands) are untouched.
+  for (const dm of directMeshes) {
+    if (!/^mesh_\d+$/.test(dm.name) || !dm.baked.normals) continue
+    if (dm.baked.indices.length / 3 >= 3000) continue
+    const { positions, normals } = dm.baked
+    for (let i = 0; i < positions.length; i += 3) {
+      positions[i] += normals[i] * 0.004
+      positions[i + 1] += normals[i + 1] * 0.004
+      positions[i + 2] += normals[i + 2] * 0.004
+    }
+  }
 
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
