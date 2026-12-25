@@ -749,11 +749,11 @@ const dropCubeShells = directMeshes => {
 // cached per source canvas (WeakMap) + rect + label: many parts share
 // rects, and the GLB builder also dedupes identical data URIs.
 const cropCache = new WeakMap()
-const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112) => {
+const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1) => {
   if (!src || !rect) return null
   let perSrc = cropCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropCache.set(src, perSrc) }
-  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' + roughFloor : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale : '') + (normalizeEmissive ? '|norm' : '')
   if (perSrc.has(key)) return perSrc.get(key)
   const [ox, oy, sx, sy] = rect
   // Canvas rows run v=0 at the top for read-back atlases (see
@@ -784,7 +784,7 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
       const metal = data[k + 1]
       data[k] = 255
       data[k + 1] = rough === 0 && metal === 0 ? 255 : Math.max(rough, roughFloor)
-      data[k + 2] = metal
+      data[k + 2] = Math.round(metal * metalScale)
       data[k + 3] = 255
     }
     ctx.putImageData(image, 0, 0)
@@ -834,12 +834,12 @@ const sheenCropUrl = (pixels, pw, ph, rect) => {
 }
 
 const cropUrlCache = new WeakMap()
-const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112) => {
-  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor)
+const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1) => {
+  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor, metalScale)
   if (!el) return null
   let perSrc = cropUrlCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropUrlCache.set(src, perSrc) }
-  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' + roughFloor : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale : '') + (normalizeEmissive ? '|norm' : '')
   if (!perSrc.has(key)) perSrc.set(key, el.toDataURL('image/png'))
   return perSrc.get(key)
 }
@@ -1558,7 +1558,12 @@ window.saveGlbExact = async () => {
     // variation into iffy/plastic textures — user-verified), except hair
     // meshes where strand glints need softening (0.78 floor, hair only).
     const roughFloor = pbr.surface === 'hair' ? 200 : 0
-    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
+    // Body meshes carry metal paint zones in their physical texels
+    // (breast plates mirror the env silver while the opposite plate
+    // stays diffuse-dark — user-visible left/right colour mismatch).
+    // Scale metalness texels down on body meshes only, preserving ratios.
+    const metalScale = (dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge') ? 0.35 : 1
+    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor, metalScale) : null
     // Per-texel sheen from physical atlas A (HF shader packs sheenFactor
     // there; our repack drops A into the metallicRoughness texture).
     const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
