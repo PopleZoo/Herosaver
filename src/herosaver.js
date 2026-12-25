@@ -1264,16 +1264,20 @@ const makePaintHelpers = () => {
   return { paintDef, surfaceNameOf, meshPaintIds, paintEntry }
 }
 
-// Export the character with exact geometry and direct-exporter materials:
+// Export the character with exact geometry and families-style materials:
 // verbatim attributes per mesh (skinning/morphs baked for pose only —
 // no process transform, no subdivision, no part offset), one primitive
 // per paint region for multi-paint meshes (direct's split: hammer glass
-// pane and metal frame in one mesh need different alpha/PBR), and
-// per-mesh textures cropped from the baked atlases by the mesh's own
-// uvPosScl rect (decals/paint detail read far better cropped in Blender
-// than sampled from the shared atlas at minification).
+// pane and metal frame in one mesh need different alpha/PBR), ONE shared
+// colour atlas sampled via each mesh's uvPosScl rect (decals preserved),
+// and scalar metallic/roughness/clearcoat per paint region from the
+// paint defs — no per-mesh MR/normal/occlusion crops (their texel-driven
+// specular variation read as streaks/molten chrome in Blender; the
+// official families export uses exactly this scalar recipe and renders
+// smooth in both HDRI preview and Eevee). Emissive crops and per-texel
+// sheen from the physical atlas A channel are retained.
 // The other glTF-required conversions remain: world-space bake (node
-// transforms flattened), Z-up to Y-up, and physical-atlas channel repack.
+// transforms flattened) and Z-up to Y-up.
 window.saveGlbExact = async () => {
   refreshCharacter()
   if (!character) {
@@ -1496,6 +1500,12 @@ window.saveGlbExact = async () => {
     return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
   }
 
+  // Families recipe (user-verified vs official families export): ONE
+  // shared colour atlas sampled via KHR_texture_transform, scalar
+  // metallic/roughness per paint region, no per-mesh MR/normal/occlusion
+  // crops. Atlas alpha data cached once for face-sampled alpha checks.
+  const sharedColorUrl = canvas.toDataURL('image/png')
+  const atlasImageData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
   const meshDatas = []
   const droppedUnpainted = []
   for (const dm of directMeshes) {
@@ -1536,15 +1546,16 @@ window.saveGlbExact = async () => {
       console.warn(`[Herosaver exact] no atlas rect for mesh "${dm.name}" - using flat paint colour fallback`)
     }
 
-    // --- Textures: per-mesh crops from the baked atlases (direct exporter's
-    // material treatment — decals/paint detail survive Blender's mip
-    // filtering far better cropped than sampled from the shared atlas,
-    // where neighbouring rects bleed into each part at minification).
+    // --- Textures: shared colour atlas (families recipe). Decals live in
+    // the atlas texels and are preserved; per-mesh crops are retained
+    // only for the black-rect check / disc decode below.
     const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
     let baseImage = null
+    let baseTransform = undefined
     let croppedBase = false
     if (colorEl && !canvasIsBlack(colorEl)) {
-      baseImage = cropUrl(canvas, dm.rect, 'color')
+      baseImage = sharedColorUrl
+      baseTransform = dm.rect || undefined
       croppedBase = true
     } else if (colorEl) {
       // All-black colour crop (e.g. the base disc): design lives in alpha,
@@ -1554,68 +1565,33 @@ window.saveGlbExact = async () => {
     } else if (hasUv) {
       baseImage = altTextureDataUrl(dm.mesh)
     }
-    // Roughness floor: raw HF texels generally (floors flattened texel
-    // variation into iffy/plastic textures — user-verified), except hair
-    // meshes where strand glints need softening (0.78 floor, hair only).
-    const roughFloor = pbr.surface === 'hair' ? 200 : 0
-    // Body meshes carry metal paint zones in their physical texels
-    // (breast plates mirror the env silver while the opposite plate
-    // stays diffuse-dark — user-visible left/right colour mismatch).
-    // Scale metalness texels down on body meshes only, preserving ratios.
-    const metalScale = (dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge') ? 0.35 : 1
-    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor, metalScale) : null
     // Per-texel sheen from physical atlas A (HF shader packs sheenFactor
-    // there; our repack drops A into the metallicRoughness texture).
+    // there; the metallicRoughness repack dropped A, so sheen is built
+    // from the raw physical pixels instead — see sheenCropUrl).
     const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
-    const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
-    const normalUrl = normalMapDataUrl(dm.mesh)
-    // Mean alpha of the colour crop: if mostly opaque, transparent
-    // regions need an explicit alpha factor (below); if the texels
-    // already carry low alpha, the texture provides transparency.
-    let cropAlphaMean = 255
-    if (croppedBase && colorEl) {
-      const ad = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
-      let sum = 0; let n = 0
-      for (let k = 3; k < ad.length; k += 64) { sum += ad[k]; n++ }
-      cropAlphaMean = n ? sum / n : 255
-    }
-    // Face-sampled colour alpha: HF translucency is driven by colour-atlas
-    // alpha (diffuseAlpha in shaderkit), which can be low on actual surface
-    // texels (arm glass) even when paint alpha is 1. Sample tri UVs (crop
-    // space) rather than whole-crop mean (padding alpha pollutes that).
+    // Face-sampled colour alpha from the shared atlas: HF translucency is
+    // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
+    // be low on actual surface texels (arm glass) even when paint alpha
+    // is 1. Sample tri UVs through the rect transform (padding pollutes
+    // whole-rect means).
     let sampledAlphaMean = 255
-    if (croppedBase && colorEl && dm.baked.uvs && dm.baked.indices.length) {
-      const ad2 = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
+    if (croppedBase && dm.rect && dm.baked.uvs && dm.baked.indices.length) {
       const { uvs, indices } = dm.baked
+      const rect = dm.rect
       const step = Math.max(3, Math.floor(indices.length / 3000) * 3)
       let sum = 0; let n = 0
       for (let i = 0; i + 2 < indices.length; i += step) {
         let u = 0; let v = 0
         for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
         u /= 3; v /= 3
-        const x = Math.min(colorEl.width - 1, Math.max(0, Math.floor(u * colorEl.width)))
-        const y = Math.min(colorEl.height - 1, Math.max(0, Math.floor(v * colorEl.height)))
-        sum += ad2[(y * colorEl.width + x) * 4 + 3]; n++
+        const x = Math.min(canvas.width - 1, Math.max(0, Math.floor((rect[0] + u * rect[2]) * canvas.width)))
+        const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((rect[1] + v * rect[3]) * canvas.height)))
+        sum += atlasImageData[(y * canvas.width + x) * 4 + 3]; n++
       }
       sampledAlphaMean = n ? sum / n : 255
     }
     const meshAlphaLow = sampledAlphaMean < 200
-
-    // Half-texel UV inset for cropped base textures: authored UVs can
-    // overshoot 0..1 slightly, and mip filtering at the crop edge would
-    // otherwise fringe. Only when the base is an atlas crop.
-    let exportUvs = dm.baked.uvs
-    if (exportUvs && croppedBase) {
-      exportUvs = new Float32Array(dm.baked.uvs)
-      const insetU = colorEl.width > 1 ? 0.5 / colorEl.width : 0
-      const insetV = colorEl.height > 1 ? 0.5 / colorEl.height : 0
-      for (let k = 0; k < exportUvs.length; k += 2) {
-        const u = Math.min(1, Math.max(0, exportUvs[k]))
-        const v = Math.min(1, Math.max(0, exportUvs[k + 1]))
-        exportUvs[k] = insetU + u * (1 - 2 * insetU)
-        exportUvs[k + 1] = insetV + v * (1 - 2 * insetV)
-      }
-    }
+    const exportUvs = dm.baked.uvs
 
     // Emissive: raw rect crop, texels already carry colour (white factor),
     // strength 0.4 at the material (below). Per-crop normalization was
@@ -1685,40 +1661,33 @@ window.saveGlbExact = async () => {
         name: dm.name,
         positions: dm.baked.positions,
         normals: dm.baked.normals,
-        tangents: dm.baked.tangents,
+        tangents: null,
         uvs: exportUvs,
         indices: region.indices,
         material: {
           name: dm.name,
           image: baseImage || undefined,
+          imageTransform: baseTransform,
           color: flatColor || undefined,
-          metallicRoughness: physicalUrl || undefined,
-          // Material factors restored to the gated-build values
-          // (882be11-era, user-verified better textures in HDRI preview):
-          // raw metallic/roughness texels at factor 1.0, sharp clearcoat,
-          // sheen on. The epoxy caps/floors/specular suppression added
-          // since (d687075..f8a1e67) progressively flattened texel
-          // variation and read as iffy/plastic textures — comparison of
-          // the three exports' GLB JSON showed identical base texels, so
-          // the difference was entirely these flattened factors.
-          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
-          roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          // Hair strands: no clearcoat + suppressed dielectric specular
-          // (strand facets otherwise mirror the env as molten chrome;
-          // HF shades hair matte with soft sheen only).
-          clearcoat: surf === 'hair' ? 0 : (isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat),
-          specularFactor: specularFactorFor(surf),
+          // Families scalar PBR (official families export recipe,
+          // user-verified smoother in Blender): metallic/roughness/
+          // clearcoat are per-paint scalars from the paint defs (or
+          // family fallback), no MR/normal/occlusion textures — texel-
+          // driven specular variation was the streak/molten-chrome
+          // source. Sheen stays per-texel tinted (probe-verified HF
+          // packing, better than families' grey scalar sheen).
+          metallic: rpbr.metallic,
+          roughness: rpbr.roughness,
+          clearcoat: rpbr.clearcoat,
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
           alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
-          // carry the transparency (crop alpha mostly opaque, or no
+          // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
           // on top of already-transparent texels would double-fade.
-          alpha: (rAlpha < 0.5 && (!croppedBase || cropAlphaMean > 200)) ? rAlpha : undefined,
-          occlusion: occlusionUrl || undefined,
-          normalMap: normalUrl || undefined,
+          alpha: (rAlpha < 0.5 && sampledAlphaMean > 200) ? rAlpha : undefined,
           extras: {
             hfSurface: rpbr.surface || undefined,
             hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
