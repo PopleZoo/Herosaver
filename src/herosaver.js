@@ -2168,8 +2168,8 @@ window.saveGlbExact = async () => {
           // leather-matte. Sheen stays per-texel tinted
           // (probe-verified HF packing, better than families' grey).
           metallic: rpbr.metallic,
-          roughness: surf === 'metal' ? 0.12 : rpbr.roughness,
-          clearcoat: surf === 'metal' ? Math.max(rpbr.clearcoat || 0, 0.5) : rpbr.clearcoat,
+          roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
+          clearcoat: rpbr.clearcoat,
           sheen: useSheenTex ? sheenUrl : undefined,
           sheenColorFactor: useSheenTex ? sheenTint : undefined,
           sheenFactor: useSheenTex ? undefined : rpbr.sheen,
