@@ -628,26 +628,35 @@ const dropCubeShells = directMeshes => {
   // A cube shell encloses the union bbox of everything else and dwarfs it
   // in volume. Legit shells never enclose the whole figure, so this rule
   // cannot delete body parts the way a bare volume-gap cut could.
-  const dropped = new Set()
-  for (const cand of shells) {
-    const restMin = [Infinity, Infinity, Infinity]
-    const restMax = [-Infinity, -Infinity, -Infinity]
-    for (const s of shells) {
-      if (s === cand) continue
-      for (let k = 0; k < 3; k++) {
-        if (s.min[k] < restMin[k]) restMin[k] = s.min[k]
-        if (s.max[k] > restMax[k]) restMax[k] = s.max[k]
-      }
+  // The figure bbox must exclude ALL cube-like shells first: some models
+  // carry the cage duplicated in two meshes (Luci bust: bodyUpper +
+  // torsoBridge) — judging each twin against a "rest" that still contains
+  // the other twin makes the volume ratio ~1 and neither is dropped,
+  // leaving 12 giant triangles slicing across the model.
+  const vols = shells.map(s => s.volume).sort((a, b) => a - b)
+  const medianVol = vols.length ? vols[Math.floor(vols.length / 2)] : 0
+  const cubeLike = new Set(shells.filter(s => s.volume > 1000 * Math.max(medianVol, 1e-12)))
+  const restMin = [Infinity, Infinity, Infinity]
+  const restMax = [-Infinity, -Infinity, -Infinity]
+  for (const s of shells) {
+    if (cubeLike.has(s)) continue
+    for (let k = 0; k < 3; k++) {
+      if (s.min[k] < restMin[k]) restMin[k] = s.min[k]
+      if (s.max[k] > restMax[k]) restMax[k] = s.max[k]
     }
-    if (!Number.isFinite(restMin[0])) continue
+  }
+  const dropped = new Set()
+  if (Number.isFinite(restMin[0])) {
     const restVol = (restMax[0] - restMin[0]) * (restMax[1] - restMin[1]) * (restMax[2] - restMin[2])
     const diag = Math.hypot(restMax[0] - restMin[0], restMax[1] - restMin[1], restMax[2] - restMin[2])
     const eps = Math.max(1e-6, diag * 1e-6)
-    const encloses = cand.min[0] <= restMin[0] + eps && cand.min[1] <= restMin[1] + eps && cand.min[2] <= restMin[2] + eps &&
-      cand.max[0] >= restMax[0] - eps && cand.max[1] >= restMax[1] - eps && cand.max[2] >= restMax[2] - eps
-    if (encloses && cand.volume > 1000 * Math.max(restVol, 1e-12)) {
-      dropped.add(cand)
-      console.log(`[Herosaver] dropped cube shell in mesh "${cand.dm.name}" (${cand.tris.length} tris, volume ${cand.volume.toExponential(1)} vs rest ${restVol.toExponential(1)})`)
+    for (const cand of shells) {
+      const encloses = cand.min[0] <= restMin[0] + eps && cand.min[1] <= restMin[1] + eps && cand.min[2] <= restMin[2] + eps &&
+        cand.max[0] >= restMax[0] - eps && cand.max[1] >= restMax[1] - eps && cand.max[2] >= restMax[2] - eps
+      if (encloses && cand.volume > 1000 * Math.max(restVol, 1e-12)) {
+        dropped.add(cand)
+        console.log(`[Herosaver] dropped cube shell in mesh "${cand.dm.name}" (${cand.tris.length} tris, volume ${cand.volume.toExponential(1)} vs rest ${restVol.toExponential(1)})`)
+      }
     }
   }
   if (!dropped.size) {
