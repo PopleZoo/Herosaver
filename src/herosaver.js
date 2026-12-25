@@ -1587,7 +1587,7 @@ window.saveGlbExact = async () => {
     // brass/blue diffuse); shared shiny roughness symmetrizes them,
     // and 0.55 metalness keeps diffuse brass/blue colour visible
     // through the shine (full metalness washed to plain light grey).
-    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, isSmallKit ? 0.3 : 1, isSmallKit ? 90 : 0) : null
+    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, isSmallKit ? 0.12 : 1, isSmallKit ? 90 : 0) : null
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
