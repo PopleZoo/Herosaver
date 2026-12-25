@@ -2170,7 +2170,8 @@ window.saveGlbExact = async () => {
           // Metallic falls back to face-sampled texel metalness when a
           // metal-surface paint def carries no metal value (paint_37:
           // def metal 0 but families scalar 0.3 from bake texels).
-          metallic: (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic,
+          metallic: (rpbr.metallic === 0 && surf === 'gem') ? familyPbr('gem').metallic
+            : (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic,
           roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
           clearcoat: rpbr.clearcoat,
           sheenFactor: rpbr.sheen,
