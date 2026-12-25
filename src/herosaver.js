@@ -1539,11 +1539,10 @@ window.saveGlbExact = async () => {
     } else if (hasUv) {
       baseImage = altTextureDataUrl(dm.mesh)
     }
-    // No roughness floor (raw HF texels): floors raised progressively
-    // (0.44→0.7→0.85) flattened texel variation and read as iffy/plastic
-    // textures in the user's HDRI viewport vs the earlier gated build
-    // (user-verified comparison, 2026-12-25). Floor param retained at 0.
-    const roughFloor = 0
+    // Roughness floor: raw HF texels generally (floors flattened texel
+    // variation into iffy/plastic textures — user-verified), except hair
+    // meshes where strand glints need softening (0.78 floor, hair only).
+    const roughFloor = pbr.surface === 'hair' ? 200 : 0
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
     // Per-texel sheen from physical atlas A (HF shader packs sheenFactor
     // there; our repack drops A into the metallicRoughness texture).
@@ -1560,6 +1559,27 @@ window.saveGlbExact = async () => {
       for (let k = 3; k < ad.length; k += 64) { sum += ad[k]; n++ }
       cropAlphaMean = n ? sum / n : 255
     }
+    // Face-sampled colour alpha: HF translucency is driven by colour-atlas
+    // alpha (diffuseAlpha in shaderkit), which can be low on actual surface
+    // texels (arm glass) even when paint alpha is 1. Sample tri UVs (crop
+    // space) rather than whole-crop mean (padding alpha pollutes that).
+    let sampledAlphaMean = 255
+    if (croppedBase && colorEl && dm.baked.uvs && dm.baked.indices.length) {
+      const ad2 = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
+      const { uvs, indices } = dm.baked
+      const step = Math.max(3, Math.floor(indices.length / 3000) * 3)
+      let sum = 0; let n = 0
+      for (let i = 0; i + 2 < indices.length; i += step) {
+        let u = 0; let v = 0
+        for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
+        u /= 3; v /= 3
+        const x = Math.min(colorEl.width - 1, Math.max(0, Math.floor(u * colorEl.width)))
+        const y = Math.min(colorEl.height - 1, Math.max(0, Math.floor(v * colorEl.height)))
+        sum += ad2[(y * colorEl.width + x) * 4 + 3]; n++
+      }
+      sampledAlphaMean = n ? sum / n : 255
+    }
+    const meshAlphaLow = sampledAlphaMean < 200
 
     // Half-texel UV inset for cropped base textures: authored UVs can
     // overshoot 0..1 slightly, and mip filtering at the crop edge would
@@ -1663,11 +1683,15 @@ window.saveGlbExact = async () => {
           // the difference was entirely these flattened factors.
           metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          clearcoat: isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
+          // Hair strands: no clearcoat + suppressed dielectric specular
+          // (strand facets otherwise mirror the env as molten chrome;
+          // HF shades hair matte with soft sheen only).
+          clearcoat: surf === 'hair' ? 0 : (isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat),
+          specularFactor: surf === 'hair' ? 0.2 : undefined,
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
+          alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
