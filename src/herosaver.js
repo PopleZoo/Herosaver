@@ -2033,12 +2033,7 @@ window.saveGlbExact = async () => {
     let croppedBase = false
     if (colorEl && !canvasIsBlack(colorEl)) {
       baseImage = sharedColorUrl
-      // Inset the atlas transform by 1.5 texels per side: authored UVs at
-      // island edges otherwise mip-bleed neighbouring islands (white
-      // zigzag sleeve pattern bleeding onto chest straps in Blender).
-      const idx_ = 1.5 / canvas.width
-      const idy_ = 1.5 / canvas.height
-      baseTransform = [dm.rect[0] + idx_, dm.rect[1] + idy_, Math.max(0.001, dm.rect[2] - 2 * idx_), Math.max(0.001, dm.rect[3] - 2 * idy_)]
+      baseTransform = dm.rect || undefined
       croppedBase = true
     } else if (colorEl) {
       // All-black colour crop (e.g. the base disc): design lives in alpha,
