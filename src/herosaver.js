@@ -1498,7 +1498,7 @@ window.saveGlbExact = async () => {
     // Roughness floor by surface: epoxy gloss (0.44) for metal/plastic/
     // transparent, matte (0.7) for leather/cloth/skin/hair so those read
     // as matte painted surfaces, not plastic (user feedback).
-    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || (pbr.alpha !== undefined && pbr.alpha !== null && pbr.alpha < 0.5)) ? 112 : 179
+    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || (pbr.alpha !== undefined && pbr.alpha !== null && pbr.alpha < 0.5)) ? 112 : 217
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
@@ -1612,7 +1612,7 @@ window.saveGlbExact = async () => {
             // Matte surfaces (leather/cloth/skin/hair): cap clearcoat so
             // sculpted folds don't pick up white env sheen veins in
             // Blender (holster leather) where HF shades them flat.
-            : Math.min(rpbr.clearcoat || 0, 0.2),
+            : Math.min(rpbr.clearcoat || 0, 0.05),
           sheenFactor: rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
