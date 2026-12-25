@@ -1498,7 +1498,7 @@ window.saveGlbExact = async () => {
     // Roughness floor by surface: epoxy gloss (0.44) for metal/plastic/
     // transparent, matte (0.7) for leather/cloth/skin/hair so those read
     // as matte painted surfaces, not plastic (user feedback).
-    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || primaryAlpha < 0.5) ? 112 : 179
+    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || (pbr.alpha !== undefined && pbr.alpha !== null && pbr.alpha < 0.5)) ? 112 : 179
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
