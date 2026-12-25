@@ -1570,9 +1570,17 @@ window.saveGlbExact = async () => {
           image: baseImage || undefined,
           color: flatColor || undefined,
           metallicRoughness: physicalUrl || undefined,
-          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
+          // Epoxy/resin metal treatment (user-verified vs HF preview
+          // screenshot): HF metal paints are stylised painted metal —
+          // the preview shader flattens reflections into gradients.
+          // Full metallic 1.0 in Blender mirrors the env per facet and
+          // reads as cracked molten chrome on hair strands/armour
+          // plates. Capping metallic at 0.4 + clearcoat floor gives the
+          // glossy epoxy look that matches HF and suits transparent
+          // plastics (user preference, recorded 2026-12-25).
+          metallic: physicalUrl ? 0.4 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          clearcoat: rpbr.clearcoat,
+          clearcoat: (rpbr.surface === 'metal' || rpbr.surface === 'plastic' || rAlpha < 0.5) ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
           sheenFactor: rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           occlusion: occlusionUrl || undefined,
