@@ -354,6 +354,7 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
 
+
 // Dielectric specular (F0) per surface, as KHR_materials_specular factors.
 // Calibrated from the removed Blender plugin's per-surface specular table
 // (its values were Blender Specular IOR Levels; glTF factor = level x 2).
@@ -1264,6 +1265,483 @@ const makePaintHelpers = () => {
   return { paintDef, surfaceNameOf, meshPaintIds, paintEntry }
 }
 
+// Export the character (v1 exact, restored from 93e593b pre-families build): with exact geometry and direct-exporter materials:
+// verbatim attributes per mesh (skinning/morphs baked for pose only —
+// no process transform, no subdivision, no part offset), one primitive
+// per paint region for multi-paint meshes (direct's split: hammer glass
+// pane and metal frame in one mesh need different alpha/PBR), and
+// per-mesh textures cropped from the baked atlases by the mesh's own
+// uvPosScl rect (decals/paint detail read far better cropped in Blender
+// than sampled from the shared atlas at minification).
+// The other glTF-required conversions remain: world-space bake (node
+// transforms flattened), Z-up to Y-up, and physical-atlas channel repack.
+window.saveGlbExactV1 = async () => {
+  refreshCharacter()
+  if (!character) {
+    console.warn('[Herosaver] CK.character not ready yet - open the character editor and retry')
+    return
+  }
+  const base = getFileBase()
+  const mirroredPose = !!character.data.mirroredPose
+  const atlases = await prepareAtlases()
+  if (!atlases) return
+  const { canvas, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
+  let { physicalCanvas, physicalPixels, physicalRawPixels } = atlases
+  const rects = atlasLayout.rects || {}
+  const { meshPaintIds, paintEntry } = makePaintHelpers()
+
+  // Collect meshes exactly as they are in the scene (index/UVs verbatim).
+  character.updateMatrixWorld(true)
+  const directMeshes = []
+  character.traverse(mesh => {
+    const geometry = mesh.geometry
+    if (!geometry || !(geometry.attributes && geometry.attributes.position)) return
+    let baked
+    try {
+      baked = bakeDirectGeometry(mesh, mirroredPose)
+    } catch (err) {
+      console.warn(`[Herosaver] exact bake failed for mesh "${mesh.name}", skipping:`, err)
+      return
+    }
+    if (!baked.indices.length) return
+    const pos = baked.positions
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < pos.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        if (pos[i + k] < min[k]) min[k] = pos[i + k]
+        if (pos[i + k] > max[k]) max[k] = pos[i + k]
+      }
+    }
+    directMeshes.push({
+      name: mesh.name || ('mesh_' + directMeshes.length),
+      mesh,
+      baked,
+      rect: validRect(getMeshRect(mesh, rects)),
+      min,
+      max,
+      volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2])
+    })
+  })
+
+  dropCubeShells(directMeshes)
+
+  // Mean metalness/roughness over a mesh's triangles, sampled from the raw
+  // physical atlas at the triangles' atlas UVs.
+  const meshStats = dm => {
+    if (!physicalPixels || !dm.baked.uvs || !dm.rect) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    let metal = 0
+    let rough = 0
+    let n = 0
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      let u = 0
+      let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      u /= 3; v /= 3
+      if (rect) { u = rect[0] + u * rect[2]; v = rect[1] + v * rect[3] }
+      const x = Math.min(pw - 1, Math.max(0, Math.floor(u * pw)))
+      const y = Math.min(ph - 1, Math.max(0, Math.floor(v * ph)))
+      const o = (y * pw + x) * 4
+      rough += physicalPixels[o]
+      metal += physicalPixels[o + 1]
+      n++
+    }
+    return n ? { meanMetal: metal / n / 255, meanRough: rough / n / 255 } : null
+  }
+
+  // Face-sampled degenerate-physical check: if every checked mesh samples
+  // rough~1/metal~0, the physical target is not a usable map in this
+  // packing — drop it and let paint scalars drive PBR.
+  if (physicalPixels) {
+    let checked = 0
+    let degenerate = 0
+    for (const dm of directMeshes) {
+      const s = meshStats(dm)
+      if (!s) continue
+      checked++
+      if (s.meanRough > 0.97 && s.meanMetal < 0.03) degenerate++
+    }
+    if (checked && degenerate === checked) {
+      console.warn(`[Herosaver exact v1] physical atlas is degenerate at face UVs (${checked}/${checked} meshes rough~1/metal~0) - falling back to paint scalar PBR`)
+      physicalCanvas = null
+      physicalPixels = null
+      physicalRawPixels = null
+    }
+  }
+
+  // Dominant paint per mesh (mean atlas colour, brightness-normalised):
+  // entries[0] is arbitrary object-key order, and multi-paint meshes need
+  // the paint that actually covers most of the surface for alpha/PBR.
+  const colorData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const dominantPaint = (dm, entries) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.length) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    let sr = 0; let sg = 0; let sb = 0; let n = 0
+    const step = Math.max(3, Math.floor(indices.length / 9000) * 3)
+    for (let i = 0; i + 2 < indices.length; i += step) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      sr += colorData[o]; sg += colorData[o + 1]; sb += colorData[o + 2]; n++
+    }
+    if (!n) return null
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const meanN = norm([sr / n / 255, sg / n / 255, sb / n / 255])
+    let best = null
+    let bestD = Infinity
+    for (const e of entries) {
+      if (!e.stops || !e.stops.length) continue
+      for (const stop of e.stops) {
+        const sn = norm(stop)
+        const d = Math.hypot(meanN[0] - sn[0], meanN[1] - sn[1], meanN[2] - sn[2])
+        if (d < bestD) { bestD = d; best = e }
+      }
+    }
+    return best
+  }
+
+  // Split a mesh's triangles by dominant paint (colour-matched per
+  // triangle against paint stops, as the direct exporter did). HeroForge
+  // meshes span multiple paints (e.g. the hammer head is glass pane +
+  // metal frame in one mesh): one material for the whole mesh forces a
+  // single alpha/emissive/sheen choice and breaks the pane. Returns null
+  // when there is only one paint region or no usable stops. Geometry is
+  // untouched — regions only partition the index buffer.
+  const splitByPaint = (dm, entries, fallbackEntry) => {
+    if (!dm.baked.uvs || !dm.rect || !entries.some(e => e.stops && e.stops.length)) return null
+    const { uvs, indices } = dm.baked
+    const rect = dm.rect
+    const W = canvas.width
+    const H = canvas.height
+    const norm = c => {
+      const m = Math.max(c[0], c[1], c[2], 1e-6)
+      return [c[0] / m, c[1] / m, c[2] / m]
+    }
+    const stopsN = entries.map(e => (e.stops || []).map(norm))
+    const byEntry = new Map()
+    // Coherence gate: count shared edges whose two triangles landed in
+    // different regions. Patterned cloth (shirt panels) colour-matches
+    // essentially randomly per triangle (60% transitions measured on
+    // chest) and renders as a faceted patchwork; coherent splits
+    // (hammer glass vs metal: <1%) pass easily.
+    const edgeOwner = new Map()
+    let sharedEdges = 0
+    let transitions = 0
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      let u = 0; let v = 0
+      for (let c = 0; c < 3; c++) {
+        const vi = indices[i + c] * 2
+        u += uvs[vi]; v += uvs[vi + 1]
+      }
+      const au = rect[0] + (u / 3) * rect[2]
+      const av = rect[1] + (v / 3) * rect[3]
+      const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
+      const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
+      const o = (y * W + x) * 4
+      const colN = norm([colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255])
+      let best = null
+      let bestD = Infinity
+      entries.forEach((e, ei) => {
+        for (const sn of stopsN[ei]) {
+          const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
+          if (d < bestD) { bestD = d; best = e }
+        }
+      })
+      // Unmatched texels (padding, shaded/decal areas) take the dominant
+      // paint instead of whichever stop happens to be nearest.
+      const entry = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
+      let arr = byEntry.get(entry)
+      if (!arr) { arr = []; byEntry.set(entry, arr) }
+      arr.push(indices[i], indices[i + 1], indices[i + 2])
+      for (let c = 0; c < 3; c++) {
+        const a = indices[i + c]
+        const b = indices[i + ((c + 1) % 3)]
+        const key = a < b ? a + '_' + b : b + '_' + a
+        const owner = edgeOwner.get(key)
+        if (owner === undefined) edgeOwner.set(key, entry)
+        else {
+          sharedEdges++
+          if (owner !== entry) transitions++
+        }
+      }
+    }
+    if (byEntry.size <= 1) return null
+    // Alpha-mixed meshes (transparent glass + opaque frame in one mesh)
+    // must split even when region boundaries speckle: a single material
+    // cannot be both transparent and opaque, so the gate never rejects
+    // them (Eloise transparent arm at 8.5% collapsed to opaque bronze).
+    const alphas = entries.map(e => (e.alpha === undefined || e.alpha === null) ? 1 : e.alpha)
+    const mixedAlpha = alphas.some(a => a < 0.5) && alphas.some(a => a >= 0.5)
+    if (!mixedAlpha && sharedEdges && transitions / sharedEdges > 0.05) {
+      console.log(`[Herosaver exact v1] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
+      return null
+    }
+    return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+  }
+
+  const meshDatas = []
+  const droppedUnpainted = []
+  for (const dm of directMeshes) {
+    if (!dm.baked.indices.length) continue
+    const entries = meshPaintIds(dm.name).map(paintEntry)
+    // Drop unnamed, unpainted shells: HF secondary body shells with no
+    // entry in character.data.paints/paintByIntent (exporter-synthesised
+    // mesh_* names). They duplicate skin/clothing surfaces underneath —
+    // deleting them leaves the model complete (verified in Blender) —
+    // but sample atlas texels meant for internal islands, which read as
+    // black bands/shards on the neck in Blender (user-verified: the
+    // preview character has no such markings). Named parts with no
+    // paints (e.g. the base label) are kept.
+    if (!dm.mesh.name && entries.length === 0) { droppedUnpainted.push(dm.name); continue }
+    const stats = meshStats(dm)
+    const meanMetal = stats ? stats.meanMetal : 0
+    const isMetalResponse = meanMetal >= 0.4
+    // Eyeballs only (eyeL/eyeR/eye names) — /^eye/ also caught eyebrows.
+    const isEye = dm.name === 'eyeL' || dm.name === 'eyeR' || /^eyes?$/i.test(dm.name)
+    const isTeeth = /teeth/i.test(dm.name)
+    let pbr = null
+    if (isEye) {
+      const fp = familyPbr('eyes')
+      pbr = { name: 'eyes', surface: 'eye', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else if (isTeeth) {
+      const fp = familyPbr('teeth')
+      pbr = { name: 'teeth', surface: 'teeth', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else {
+      pbr = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
+    }
+    if (!pbr) {
+      const family = meanMetal >= 0.6 ? 'metal' : (stats && stats.meanRough >= 0.75 ? 'cloth' : 'plastic')
+      const fp = familyPbr(family)
+      pbr = { name: family, surface: family, metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    }
+    const hasUv = !!dm.baked.uvs
+    if (hasUv && !dm.rect) {
+      console.warn(`[Herosaver exact v1] no atlas rect for mesh "${dm.name}" - using flat paint colour fallback`)
+    }
+
+    // --- Textures: per-mesh crops from the baked atlases (direct exporter's
+    // material treatment — decals/paint detail survive Blender's mip
+    // filtering far better cropped than sampled from the shared atlas,
+    // where neighbouring rects bleed into each part at minification).
+    const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
+    let baseImage = null
+    let croppedBase = false
+    if (colorEl && !canvasIsBlack(colorEl)) {
+      baseImage = cropUrl(canvas, dm.rect, 'color')
+      croppedBase = true
+    } else if (colorEl) {
+      // All-black colour crop (e.g. the base disc): design lives in alpha,
+      // else fall back to a shader texture uniform, then flat paint colour.
+      const decoded = decodeAlphaPatternCrop(colorEl)
+      baseImage = decoded || altTextureDataUrl(dm.mesh)
+    } else if (hasUv) {
+      baseImage = altTextureDataUrl(dm.mesh)
+    }
+    // Roughness floor: raw HF texels generally (floors flattened texel
+    // variation into iffy/plastic textures — user-verified), except hair
+    // meshes where strand glints need softening (0.78 floor, hair only).
+    const roughFloor = pbr.surface === 'hair' ? 200 : 0
+    // Body meshes carry metal paint zones in their physical texels
+    // (breast plates mirror the env silver while the opposite plate
+    // stays diffuse-dark — user-visible left/right colour mismatch).
+    // Scale metalness texels down on body meshes only, preserving ratios.
+    const metalScale = (dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge') ? 0.35 : 1
+    const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor, metalScale) : null
+    // Per-texel sheen from physical atlas A (HF shader packs sheenFactor
+    // there; our repack drops A into the metallicRoughness texture).
+    const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
+    const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
+    const normalUrl = normalMapDataUrl(dm.mesh)
+    // Mean alpha of the colour crop: if mostly opaque, transparent
+    // regions need an explicit alpha factor (below); if the texels
+    // already carry low alpha, the texture provides transparency.
+    let cropAlphaMean = 255
+    if (croppedBase && colorEl) {
+      const ad = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
+      let sum = 0; let n = 0
+      for (let k = 3; k < ad.length; k += 64) { sum += ad[k]; n++ }
+      cropAlphaMean = n ? sum / n : 255
+    }
+    // Face-sampled colour alpha: HF translucency is driven by colour-atlas
+    // alpha (diffuseAlpha in shaderkit), which can be low on actual surface
+    // texels (arm glass) even when paint alpha is 1. Sample tri UVs (crop
+    // space) rather than whole-crop mean (padding alpha pollutes that).
+    let sampledAlphaMean = 255
+    if (croppedBase && colorEl && dm.baked.uvs && dm.baked.indices.length) {
+      const ad2 = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
+      const { uvs, indices } = dm.baked
+      const step = Math.max(3, Math.floor(indices.length / 3000) * 3)
+      let sum = 0; let n = 0
+      for (let i = 0; i + 2 < indices.length; i += step) {
+        let u = 0; let v = 0
+        for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
+        u /= 3; v /= 3
+        const x = Math.min(colorEl.width - 1, Math.max(0, Math.floor(u * colorEl.width)))
+        const y = Math.min(colorEl.height - 1, Math.max(0, Math.floor(v * colorEl.height)))
+        sum += ad2[(y * colorEl.width + x) * 4 + 3]; n++
+      }
+      sampledAlphaMean = n ? sum / n : 255
+    }
+    const meshAlphaLow = sampledAlphaMean < 200
+
+    // Half-texel UV inset for cropped base textures: authored UVs can
+    // overshoot 0..1 slightly, and mip filtering at the crop edge would
+    // otherwise fringe. Only when the base is an atlas crop.
+    let exportUvs = dm.baked.uvs
+    if (exportUvs && croppedBase) {
+      exportUvs = new Float32Array(dm.baked.uvs)
+      const insetU = colorEl.width > 1 ? 0.5 / colorEl.width : 0
+      const insetV = colorEl.height > 1 ? 0.5 / colorEl.height : 0
+      for (let k = 0; k < exportUvs.length; k += 2) {
+        const u = Math.min(1, Math.max(0, exportUvs[k]))
+        const v = Math.min(1, Math.max(0, exportUvs[k + 1]))
+        exportUvs[k] = insetU + u * (1 - 2 * insetU)
+        exportUvs[k + 1] = insetV + v * (1 - 2 * insetV)
+      }
+    }
+
+    // Emissive: raw rect crop, texels already carry colour (white factor),
+    // strength 0.4 at the material (below). Per-crop normalization was
+    // tried and rejected: rect coverage is diluted by unused padding
+    // texels, so even broad dim washes (cape, sleeves, boot trim, face
+    // rect) took the "sparse" branch and blew out to mint slabs.
+    // Eyes/teeth/tongue never glow: their emissive-bake zones are the
+    // procedural iris/sclera feature textures (white sclera blob = white-
+    // hot eyeballs), not glow paint.
+    const noEmissive = isEye || isTeeth || /tongue/i.test(dm.name)
+    const emissiveEl = hasUv && !noEmissive ? cropCanvas(emissiveCanvas, dm.rect, 'emissive') : null
+    const emissiveMapUrl = emissiveEl && emissiveCropUsable(emissiveEl) ? cropUrl(emissiveCanvas, dm.rect, 'emissive') : null
+
+    // Paint regions: eyes/teeth are single-material; other meshes split by
+    // colour-matched paint when they span multiple paints (hammer glass
+    // pane + metal frame, clothing layers, …). Regions share the mesh's
+    // vertex buffers and cropped textures; only scalars/alpha/emissive
+    // differ per region.
+    let regions = null
+    // Never split the face mesh: its paints (skin tones, lips, gums,
+    // beard/hair zones, makeup) are zones of one skin surface encoded in
+    // the atlas texels — HF shades it with a single material. Splitting
+    // it only introduces clearcoat/sheen discontinuities that read as
+    // cracked plates along the jaw/beard (Eloise face: 9 regions).
+    const isFace = dm.name === 'face' || dm.name === 'faceUpper'
+    if (!isEye && !isTeeth && !isFace && entries.length > 1) {
+      regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
+    }
+    if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+
+    for (const region of regions) {
+      const rpbr = region.entry
+      const rAlpha = rpbr.alpha !== undefined ? rpbr.alpha : 1
+      // Emissive map texels already carry colour/intensity (white factor);
+      // scalar-only regions glow with their own paint colour.
+      const rEmissive = emissiveMapUrl ? [1, 1, 1] : rpbr.emissive
+      // Map strength 0.4 (not verbatim 1.0): bake texels include broad dim
+      // washes (skin red-brown gradient across face/ears/neck, clothing
+      // glow gradients) that are negligible under HeroForge's bright
+      // studio lighting but read as glowing red marks / mint slabs in a
+      // dimly lit Blender scene. 0.4 keeps saturated tentacle/vein texels
+      // visibly glowing while washes drop below notice. (Direct's original
+      // recipe used 0.6; user feedback on the 1.0 hybrid was "overpowering".)
+      const rEmissiveStrength = emissiveMapUrl ? 0.4 : (rpbr.emissive && !noEmissive ? 1.0 : undefined)
+
+      let flatColor = null
+      if (!baseImage && rpbr.stops && rpbr.stops.length) {
+        const mid = rpbr.stops[Math.min(1, rpbr.stops.length - 1)]
+        const srgbToLinear = c => {
+          c = Math.min(1, Math.max(0, c))
+          return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        flatColor = mid.map(srgbToLinear)
+      }
+
+      const surf = rpbr.surface || ''
+      const isGlossySurf = surf === 'metal' || surf === 'plastic' || surf === 'glass' || surf === 'gem' || rAlpha < 0.5
+      // Sheen tint: dominant paint colour (linearised), matching HF's
+      // diffuse-tinted sheen instead of uniform grey.
+      let sheenTint = [1, 1, 1]
+      if (rpbr.stops && rpbr.stops.length) {
+        const mid = rpbr.stops[Math.min(1, rpbr.stops.length - 1)]
+        const toLin = c => { c = Math.min(1, Math.max(0, c)); return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+        sheenTint = mid.map(toLin)
+      }
+      meshDatas.push({
+        name: dm.name,
+        positions: dm.baked.positions,
+        normals: dm.baked.normals,
+        tangents: dm.baked.tangents,
+        uvs: exportUvs,
+        indices: region.indices,
+        material: {
+          name: dm.name,
+          image: baseImage || undefined,
+          color: flatColor || undefined,
+          metallicRoughness: physicalUrl || undefined,
+          // Material factors restored to the gated-build values
+          // (882be11-era, user-verified better textures in HDRI preview):
+          // raw metallic/roughness texels at factor 1.0, sharp clearcoat,
+          // sheen on. The epoxy caps/floors/specular suppression added
+          // since (d687075..f8a1e67) progressively flattened texel
+          // variation and read as iffy/plastic textures — comparison of
+          // the three exports' GLB JSON showed identical base texels, so
+          // the difference was entirely these flattened factors.
+          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
+          roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
+          // Hair strands: no clearcoat + suppressed dielectric specular
+          // (strand facets otherwise mirror the env as molten chrome;
+          // HF shades hair matte with soft sheen only).
+          clearcoat: surf === 'hair' ? 0 : (isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat),
+          specularFactor: specularFactorFor(surf),
+          sheen: sheenUrl || undefined,
+          sheenColorFactor: sheenUrl ? sheenTint : undefined,
+          sheenFactor: sheenUrl ? undefined : rpbr.sheen,
+          alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
+          // Explicit alpha factor only when the texture doesn't already
+          // carry the transparency (crop alpha mostly opaque, or no
+          // texture): glTF multiplies factor × texel, so passing alpha
+          // on top of already-transparent texels would double-fade.
+          alpha: (rAlpha < 0.5 && (!croppedBase || cropAlphaMean > 200)) ? rAlpha : undefined,
+          occlusion: occlusionUrl || undefined,
+          normalMap: normalUrl || undefined,
+          extras: {
+            hfSurface: rpbr.surface || undefined,
+            hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
+            hfEmissiveStrength: rEmissiveStrength,
+            hfMeshName: dm.name,
+            hfPaintName: rpbr.name || undefined,
+            hfRect: dm.rect ? dm.rect.map(v => +v.toFixed(5)) : undefined
+          },
+          emissive: rEmissiveStrength ? rEmissive : undefined,
+          emissiveMap: emissiveMapUrl || undefined,
+          emissiveStrength: rEmissiveStrength
+        }
+      })
+    }
+  }
+
+  if (droppedUnpainted.length) console.log(`[Herosaver exact v1] dropped ${droppedUnpainted.length} unnamed unpainted shell(s): ${droppedUnpainted.join(', ')}`)
+  console.log(`[Herosaver exact v1] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
+  saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_v1_exact.glb`)
+}
+
+
 // Export the character with exact geometry and families-style materials:
 // verbatim attributes per mesh (skinning/morphs baked for pose only —
 // no process transform, no subdivision, no part offset), one primitive
@@ -1690,8 +2168,8 @@ window.saveGlbExact = async () => {
           // leather-matte. Sheen stays per-texel tinted
           // (probe-verified HF packing, better than families' grey).
           metallic: rpbr.metallic,
-          roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
-          clearcoat: rpbr.clearcoat,
+          roughness: surf === 'metal' ? 0.12 : rpbr.roughness,
+          clearcoat: surf === 'metal' ? Math.max(rpbr.clearcoat || 0, 0.5) : rpbr.clearcoat,
           sheen: useSheenTex ? sheenUrl : undefined,
           sheenColorFactor: useSheenTex ? sheenTint : undefined,
           sheenFactor: useSheenTex ? undefined : rpbr.sheen,
@@ -1719,8 +2197,10 @@ window.saveGlbExact = async () => {
 
   if (droppedUnpainted.length) console.log(`[Herosaver exact] dropped ${droppedUnpainted.length} unnamed unpainted shell(s): ${droppedUnpainted.join(', ')}`)
   console.log(`[Herosaver exact] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
-  saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_exact.glb`)
+  saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_v2_families.glb`)
 }
+
+window.saveGlbFamilies = window.saveGlbExact
 
 // pulls the colorBake atlases from the webgl renderer
 // Each atlas is drawn to a canvas and saved as a PNG.

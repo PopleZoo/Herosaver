@@ -25,7 +25,7 @@ Alternatively, open the Tampermonkey dashboard, click **Create a new script**, a
 
 ### Usage
 
-Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save GLB (exact)**, **Save Textures** or **Save JSON**.
+Go to the target page and use either the on-page Herosaver panel (bottom-right) or the Tampermonkey menu in the toolbar, then click **Save STL**, **Save GLB (v1 exact)** and **Save GLB (v2 families)** export the model (cube removed) as `.glb` (glTF binary) with exact geometry (original index buffers/UVs, skinning/morphs baked, cube shell dropped, degenerate triangles removed, unnamed unpainted shells dropped). **v1 exact** is the earlier hybrid exporter: per-mesh cropped colour/physical/occlusion/emissive/normal textures with texel-level PBR. **v2 families** (alias `saveGlbExact()` / `saveGlbFamilies()`) follows the official families recipe: one shared colour atlas via `KHR_texture_transform`, scalar metallic/roughness/clearcoat per paint region (metal-surface paints get roughness 0.12 + clearcoat 0.5 for a shiny metal read), per-texel sheen from the physical atlas alpha, and emissive crops. Both keep paint-region splitting for multi-paint meshes (never the face). Downloads are `*_v1_exact.glb` / `*_v2_families.glb` at scene scale; import with File → Import → glTF.
 
 **Save STL** exports the model with the surrounding cube/shell automatically removed. The cube removal runs locally on the exported STL, so no external page is required.  
 *Note* - the cube shell is only stripped from the re-exported STL; it is not removed from the live web app preview.
