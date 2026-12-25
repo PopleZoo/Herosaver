@@ -1424,7 +1424,13 @@ window.saveGlbExact = async () => {
       }
     }
     if (byEntry.size <= 1) return null
-    if (sharedEdges && transitions / sharedEdges > 0.05) {
+    // Alpha-mixed meshes (transparent glass + opaque frame in one mesh)
+    // must split even when region boundaries speckle: a single material
+    // cannot be both transparent and opaque, so the gate never rejects
+    // them (Eloise transparent arm at 8.5% collapsed to opaque bronze).
+    const alphas = entries.map(e => (e.alpha === undefined || e.alpha === null) ? 1 : e.alpha)
+    const mixedAlpha = alphas.some(a => a < 0.5) && alphas.some(a => a >= 0.5)
+    if (!mixedAlpha && sharedEdges && transitions / sharedEdges > 0.05) {
       console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
@@ -1492,6 +1498,16 @@ window.saveGlbExact = async () => {
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
+    // Mean alpha of the colour crop: if mostly opaque, transparent
+    // regions need an explicit alpha factor (below); if the texels
+    // already carry low alpha, the texture provides transparency.
+    let cropAlphaMean = 255
+    if (croppedBase && colorEl) {
+      const ad = colorEl.getContext('2d').getImageData(0, 0, colorEl.width, colorEl.height).data
+      let sum = 0; let n = 0
+      for (let k = 3; k < ad.length; k += 64) { sum += ad[k]; n++ }
+      cropAlphaMean = n ? sum / n : 255
+    }
 
     // Half-texel UV inset for cropped base textures: authored UVs can
     // overshoot 0..1 slightly, and mip filtering at the crop edge would
@@ -1590,6 +1606,11 @@ window.saveGlbExact = async () => {
           clearcoat: (rpbr.surface === 'metal' || rpbr.surface === 'plastic' || rAlpha < 0.5) ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
           sheenFactor: rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
+          // Explicit alpha factor only when the texture doesn't already
+          // carry the transparency (crop alpha mostly opaque, or no
+          // texture): glTF multiplies factor × texel, so passing alpha
+          // on top of already-transparent texels would double-fade.
+          alpha: (rAlpha < 0.5 && (!croppedBase || cropAlphaMean > 200)) ? rAlpha : undefined,
           occlusion: occlusionUrl || undefined,
           normalMap: normalUrl || undefined,
           extras: {
