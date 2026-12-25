@@ -1576,7 +1576,12 @@ window.saveGlbExact = async () => {
     // (no scaling) so plates read as metal like the families Gun Metal
     // zones; strap texels carry high roughness + zero metalness.
     const isBodyMesh = dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge'
-    const physicalUrl = (hasUv && isBodyMesh) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, 1) : null
+    // Small kit meshes (collar clasps, buckles): colour-matched paint
+    // splits assign metal/cloth regions differently on mirrored sides
+    // (light-grey pieces on opposing sides of the pairs). Keep the
+    // physical texture (bake zones are symmetric) and don't split.
+    const isSmallKit = /^k_\d+$/.test(dm.name) && dm.baked.indices.length / 3 < 3000
+    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, 1) : null
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
@@ -1625,7 +1630,7 @@ window.saveGlbExact = async () => {
     // it only introduces clearcoat/sheen discontinuities that read as
     // cracked plates along the jaw/beard (Eloise face: 9 regions).
     const isFace = dm.name === 'face' || dm.name === 'faceUpper'
-    if (!isEye && !isTeeth && !isFace && entries.length > 1) {
+    if (!isEye && !isTeeth && !isFace && !isSmallKit && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
