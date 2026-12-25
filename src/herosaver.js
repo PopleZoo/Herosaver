@@ -1569,6 +1569,14 @@ window.saveGlbExact = async () => {
     // there; the metallicRoughness repack dropped A, so sheen is built
     // from the raw physical pixels instead — see sheenCropUrl).
     const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
+    // Body meshes keep the physical texture: their metal paint zones
+    // (breast plates) are texel-level in the same mesh as leather/cloth
+    // zones (straps) — scalar-per-region PBR can't make plates metal
+    // while straps stay matte in one material. Full metalness texels
+    // (no scaling) so plates read as metal like the families Gun Metal
+    // zones; strap texels carry high roughness + zero metalness.
+    const isBodyMesh = dm.name === 'bodyUpper' || dm.name === 'bodyLower' || dm.name === 'chest' || dm.name === 'torsoBridge'
+    const physicalUrl = (hasUv && isBodyMesh) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, 1) : null
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
@@ -1674,10 +1682,14 @@ window.saveGlbExact = async () => {
           // clearcoat are per-paint scalars from the paint defs (or
           // family fallback), no MR/normal/occlusion textures — texel-
           // driven specular variation was the streak/molten-chrome
-          // source. Sheen stays per-texel tinted (probe-verified HF
-          // packing, better than families' grey scalar sheen).
-          metallic: rpbr.metallic,
-          roughness: rpbr.roughness,
+          // source. Exception: body meshes keep the physical texture
+          // (above) so metal breast-plate zones stay metal while strap
+          // zones stay matte within the same mesh. Sheen stays per-texel
+          // tinted (probe-verified HF packing, better than families'
+          // grey scalar sheen).
+          metallic: physicalUrl ? 1 : rpbr.metallic,
+          roughness: physicalUrl ? 1 : rpbr.roughness,
+          metallicRoughness: physicalUrl || undefined,
           clearcoat: rpbr.clearcoat,
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
