@@ -749,11 +749,11 @@ const dropCubeShells = directMeshes => {
 // cached per source canvas (WeakMap) + rect + label: many parts share
 // rects, and the GLB builder also dedupes identical data URIs.
 const cropCache = new WeakMap()
-const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1) => {
+const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1, roughSet = 0) => {
   if (!src || !rect) return null
   let perSrc = cropCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropCache.set(src, perSrc) }
-  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + rect.join(',') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale + 's' + roughSet : '') + (normalizeEmissive ? '|norm' : '')
   if (perSrc.has(key)) return perSrc.get(key)
   const [ox, oy, sx, sy] = rect
   // Canvas rows run v=0 at the top for read-back atlases (see
@@ -783,7 +783,7 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
       const rough = data[k]
       const metal = data[k + 1]
       data[k] = 255
-      data[k + 1] = rough === 0 && metal === 0 ? 255 : Math.max(rough, roughFloor)
+      data[k + 1] = rough === 0 && metal === 0 ? 255 : (roughSet > 0 ? roughSet : Math.max(rough, roughFloor))
       data[k + 2] = Math.round(metal * metalScale)
       data[k + 3] = 255
     }
@@ -834,12 +834,12 @@ const sheenCropUrl = (pixels, pw, ph, rect) => {
 }
 
 const cropUrlCache = new WeakMap()
-const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1) => {
-  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor, metalScale)
+const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112, metalScale = 1, roughSet = 0) => {
+  const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor, metalScale, roughSet)
   if (!el) return null
   let perSrc = cropUrlCache.get(src)
   if (!perSrc) { perSrc = new Map(); cropUrlCache.set(src, perSrc) }
-  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale : '') + (normalizeEmissive ? '|norm' : '')
+  const key = label + '|' + (rect ? rect.join(',') : 'full') + '|' + (repackPhysical ? 'repack' + roughFloor + 'm' + metalScale + 's' + roughSet : '') + (normalizeEmissive ? '|norm' : '')
   if (!perSrc.has(key)) perSrc.set(key, el.toDataURL('image/png'))
   return perSrc.get(key)
 }
@@ -1581,11 +1581,12 @@ window.saveGlbExact = async () => {
     // (light-grey pieces on opposing sides of the pairs). Keep the
     // physical texture (bake zones are symmetric) and don't split.
     const isSmallKit = /^k_\d+$/.test(dm.name) && dm.baked.indices.length / 3 < 3000
-    // Small kits: roughness floor 180 + metalness x0.5 — mirrored pairs
-    // bake with asymmetric gloss zones (one side glossy rough~0.28
-    // mirrors silver, the other matte rough~0.68 shows brass/blue
-    // diffuse); flooring/halving symmetrizes them matte like HF.
-    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, isSmallKit ? 180 : 0, isSmallKit ? 0.5 : 1) : null
+    // Small kits: uniform roughness 90 (0.35) + full metalness texels —
+    // mirrored pairs bake with asymmetric gloss zones (one side glossy
+    // rough~0.28 mirrors silver, the other matte rough~0.68 shows
+    // brass/blue diffuse); a shared shiny roughness symmetrizes them
+    // as metal instead of the previous matte/plastic compromise.
+    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, 1, isSmallKit ? 90 : 0) : null
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
