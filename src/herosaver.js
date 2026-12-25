@@ -1262,23 +1262,6 @@ window.saveGlbExact = async () => {
 
   dropCubeShells(directMeshes)
 
-  // Lift small overlay/decal shells (mesh_* patches under 3000 tris: neck
-  // tattoos, face paint) a hair along their normals. At exact vertices
-  // these sit within ~1e-3 of the skin and fragment into black shards
-  // where they dip under it (Luci neck/jaw). 0.004 raw units is ~0.1% of
-  // figure height — invisible on silhouettes, and core anatomy meshes
-  // (face, bodyUpper, hands) are untouched.
-  for (const dm of directMeshes) {
-    if (!/^mesh_\d+$/.test(dm.name) || !dm.baked.normals) continue
-    if (dm.baked.indices.length / 3 >= 3000) continue
-    const { positions, normals } = dm.baked
-    for (let i = 0; i < positions.length; i += 3) {
-      positions[i] += normals[i] * 0.004
-      positions[i + 1] += normals[i + 1] * 0.004
-      positions[i + 2] += normals[i + 2] * 0.004
-    }
-  }
-
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
   const meshStats = dm => {
@@ -1444,9 +1427,19 @@ window.saveGlbExact = async () => {
   }
 
   const meshDatas = []
+  const droppedUnpainted = []
   for (const dm of directMeshes) {
     if (!dm.baked.indices.length) continue
     const entries = meshPaintIds(dm.name).map(paintEntry)
+    // Drop unnamed, unpainted shells: HF secondary body shells with no
+    // entry in character.data.paints/paintByIntent (exporter-synthesised
+    // mesh_* names). They duplicate skin/clothing surfaces underneath —
+    // deleting them leaves the model complete (verified in Blender) —
+    // but sample atlas texels meant for internal islands, which read as
+    // black bands/shards on the neck in Blender (user-verified: the
+    // preview character has no such markings). Named parts with no
+    // paints (e.g. the base label) are kept.
+    if (!dm.mesh.name && entries.length === 0) { droppedUnpainted.push(dm.name); continue }
     const stats = meshStats(dm)
     const meanMetal = stats ? stats.meanMetal : 0
     const isMetalResponse = meanMetal >= 0.4
@@ -1594,6 +1587,7 @@ window.saveGlbExact = async () => {
     }
   }
 
+  if (droppedUnpainted.length) console.log(`[Herosaver exact] dropped ${droppedUnpainted.length} unnamed unpainted shell(s): ${droppedUnpainted.join(', ')}`)
   console.log(`[Herosaver exact] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
   saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_exact.glb`)
 }
