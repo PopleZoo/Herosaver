@@ -1419,7 +1419,7 @@ window.saveGlbExact = async () => {
       }
     }
     if (byEntry.size <= 1) return null
-    if (sharedEdges && transitions / sharedEdges > 0.15) {
+    if (sharedEdges && transitions / sharedEdges > 0.05) {
       console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
@@ -1522,7 +1522,13 @@ window.saveGlbExact = async () => {
     // vertex buffers and cropped textures; only scalars/alpha/emissive
     // differ per region.
     let regions = null
-    if (!isEye && !isTeeth && entries.length > 1) {
+    // Never split the face mesh: its paints (skin tones, lips, gums,
+    // beard/hair zones, makeup) are zones of one skin surface encoded in
+    // the atlas texels — HF shades it with a single material. Splitting
+    // it only introduces clearcoat/sheen discontinuities that read as
+    // cracked plates along the jaw/beard (Eloise face: 9 regions).
+    const isFace = dm.name === 'face' || dm.name === 'faceUpper'
+    if (!isEye && !isTeeth && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
