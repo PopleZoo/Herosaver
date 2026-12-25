@@ -783,6 +783,41 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
   return out
 }
 
+// Per-texel sheen crops from the physical atlas alpha channel (HF packs
+// sheenFactor in physical A — shaderkit physicalResponse.a). The opaque
+// physical canvas forces A=255, so this reads the raw pixel array.
+// Cached per source pixel array + rect (many meshes share rects).
+const sheenCropCache = new WeakMap()
+const sheenCropUrl = (pixels, pw, ph, rect) => {
+  if (!pixels || !rect || !pw || !ph) return null
+  let perSrc = sheenCropCache.get(pixels)
+  if (!perSrc) { perSrc = new Map(); sheenCropCache.set(pixels, perSrc) }
+  const key = rect.join(',')
+  if (perSrc.has(key)) return perSrc.get(key)
+  const [ox, oy, sx, sy] = rect
+  const x0 = Math.max(0, Math.min(pw - 1, Math.floor(ox * pw)))
+  const y0 = Math.max(0, Math.min(ph - 1, Math.floor(oy * ph)))
+  const x1 = Math.max(x0 + 1, Math.min(pw, Math.ceil((ox + sx) * pw)))
+  const y1 = Math.max(y0 + 1, Math.min(ph, Math.ceil((oy + sy) * ph)))
+  const out = document.createElement('canvas')
+  out.width = x1 - x0
+  out.height = y1 - y0
+  const ctx = out.getContext('2d')
+  const image = ctx.createImageData(out.width, out.height)
+  const data = image.data
+  for (let yy = 0; yy < out.height; yy++) {
+    for (let xx = 0; xx < out.width; xx++) {
+      const a = pixels[((y0 + yy) * pw + (x0 + xx)) * 4 + 3]
+      const o = (yy * out.width + xx) * 4
+      data[o] = a; data[o + 1] = a; data[o + 2] = a; data[o + 3] = 255
+    }
+  }
+  ctx.putImageData(image, 0, 0)
+  const url = out.toDataURL('image/png')
+  perSrc.set(key, url)
+  return url
+}
+
 const cropUrlCache = new WeakMap()
 const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = false, roughFloor = 112) => {
   const el = cropCanvas(src, rect, label, repackPhysical, normalizeEmissive, roughFloor)
@@ -994,6 +1029,7 @@ const prepareAtlases = async () => {
   const physicalTarget = bake && bake.targetsRGBA && bake.targetsRGBA.physical
   let physicalCanvas = null
   let physicalPixels = null
+  let physicalRawPixels = null
   let pw = 0
   let ph = 0
   if (physicalTarget && physicalTarget.texture) {
@@ -1001,6 +1037,13 @@ const prepareAtlases = async () => {
     pw = physicalCanvas.width
     ph = physicalCanvas.height
     physicalPixels = physicalCanvas.getContext('2d').getImageData(0, 0, pw, ph).data
+    // Raw pixels with true alpha (sheen lives in physical A; the opaque
+    // canvas above forces A=255 and would destroy it).
+    try {
+      const renderer = window.CK.renderManager.renderer
+      physicalRawPixels = new Uint8Array(pw * ph * 4)
+      renderer.readRenderTargetPixels(physicalTarget, 0, 0, pw, ph, physicalRawPixels)
+    } catch (e) { physicalRawPixels = null }
   }
 
   // Emissive atlas + emissive decal overlay (the corruption glow). Near-white
@@ -1086,7 +1129,7 @@ const prepareAtlases = async () => {
     }
   }
 
-  return { canvas, physicalCanvas, physicalPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout }
+  return { canvas, physicalCanvas, physicalPixels, physicalRawPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout }
 }
 
 // Paint definition helpers shared by the GLB exporters.
@@ -1227,7 +1270,7 @@ window.saveGlbExact = async () => {
   const atlases = await prepareAtlases()
   if (!atlases) return
   const { canvas, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout } = atlases
-  let { physicalCanvas, physicalPixels } = atlases
+  let { physicalCanvas, physicalPixels, physicalRawPixels } = atlases
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
 
@@ -1311,6 +1354,7 @@ window.saveGlbExact = async () => {
       console.warn(`[Herosaver exact] physical atlas is degenerate at face UVs (${checked}/${checked} meshes rough~1/metal~0) - falling back to paint scalar PBR`)
       physicalCanvas = null
       physicalPixels = null
+      physicalRawPixels = null
     }
   }
 
@@ -1501,6 +1545,9 @@ window.saveGlbExact = async () => {
     // (user-verified comparison, 2026-12-25). Floor param retained at 0.
     const roughFloor = 0
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
+    // Per-texel sheen from physical atlas A (HF shader packs sheenFactor
+    // there; our repack drops A into the metallicRoughness texture).
+    const sheenUrl = hasUv ? sheenCropUrl(physicalRawPixels, pw, ph, dm.rect) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
     // Mean alpha of the colour crop: if mostly opaque, transparent
@@ -1586,6 +1633,14 @@ window.saveGlbExact = async () => {
 
       const surf = rpbr.surface || ''
       const isGlossySurf = surf === 'metal' || surf === 'plastic' || surf === 'glass' || surf === 'gem' || rAlpha < 0.5
+      // Sheen tint: dominant paint colour (linearised), matching HF's
+      // diffuse-tinted sheen instead of uniform grey.
+      let sheenTint = [1, 1, 1]
+      if (rpbr.stops && rpbr.stops.length) {
+        const mid = rpbr.stops[Math.min(1, rpbr.stops.length - 1)]
+        const toLin = c => { c = Math.min(1, Math.max(0, c)); return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+        sheenTint = mid.map(toLin)
+      }
       meshDatas.push({
         name: dm.name,
         positions: dm.baked.positions,
@@ -1609,7 +1664,9 @@ window.saveGlbExact = async () => {
           metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
           clearcoat: isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
-          sheenFactor: rpbr.sheen,
+          sheen: sheenUrl || undefined,
+          sheenColorFactor: sheenUrl ? sheenTint : undefined,
+          sheenFactor: sheenUrl ? undefined : rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no

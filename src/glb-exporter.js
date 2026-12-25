@@ -111,14 +111,16 @@ class GlbBuilder {
     }
     if (group.metallic !== undefined) material.pbrMetallicRoughness.metallicFactor = group.metallic
     if (group.roughness !== undefined) material.pbrMetallicRoughness.roughnessFactor = group.roughness
-    if (group.sheen || group.sheenFactor) {
+    if (group.sheen || group.sheenFactor || group.sheenColorFactor) {
       const sheen = material.extensions = material.extensions || {}
-      sheen.KHR_materials_sheen = { sheenRoughnessFactor: 0.5 }
+      sheen.KHR_materials_sheen = { sheenRoughnessFactor: group.sheenRoughness !== undefined ? group.sheenRoughness : 0.5 }
       if (group.sheen) {
         sheen.KHR_materials_sheen.sheenColorTexture = { index: this.addTexture(group.sheen) }
         sheen.KHR_materials_sheen.sheenColorFactor = [1, 1, 1]
       }
-      if (group.sheenFactor) {
+      if (group.sheenColorFactor) {
+        sheen.KHR_materials_sheen.sheenColorFactor = group.sheenColorFactor
+      } else if (group.sheenFactor) {
         const s = group.sheenFactor
         sheen.KHR_materials_sheen.sheenColorFactor = [s, s, s]
       }
