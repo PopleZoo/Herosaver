@@ -1917,16 +1917,18 @@ window.saveGlbExact = async () => {
       return [c[0] / m, c[1] / m, c[2] / m]
     }
     const stopsN = entries.map(e => (e.stops || []).map(norm))
-    const byEntry = new Map()
     // Coherence gate: count shared edges whose two triangles landed in
     // different regions. Patterned cloth (shirt panels) colour-matches
     // essentially randomly per triangle (60% transitions measured on
     // chest) and renders as a faceted patchwork; coherent splits
     // (hammer glass vs metal: <1%) pass easily.
+    const triCount = Math.floor(indices.length / 3)
+    const triEntry = new Array(triCount)
+    const triNeighbours = Array.from({ length: triCount }, () => [])
     const edgeOwner = new Map()
-    let sharedEdges = 0
-    let transitions = 0
-    for (let i = 0; i + 2 < indices.length; i += 3) {
+    const sharedEdgePairs = []
+    for (let t = 0; t < triCount; t++) {
+      const i = t * 3
       let u = 0; let v = 0
       for (let c = 0; c < 3; c++) {
         const vi = indices[i + c] * 2
@@ -1948,23 +1950,69 @@ window.saveGlbExact = async () => {
       })
       // Unmatched texels (padding, shaded/decal areas) take the dominant
       // paint instead of whichever stop happens to be nearest.
-      const entry = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
-      let arr = byEntry.get(entry)
-      if (!arr) { arr = []; byEntry.set(entry, arr) }
-      arr.push(indices[i], indices[i + 1], indices[i + 2])
+      triEntry[t] = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
       for (let c = 0; c < 3; c++) {
         const a = indices[i + c]
         const b = indices[i + ((c + 1) % 3)]
         const key = a < b ? a + '_' + b : b + '_' + a
-        const owner = edgeOwner.get(key)
-        if (owner === undefined) edgeOwner.set(key, entry)
+        const ownerTri = edgeOwner.get(key)
+        if (ownerTri === undefined) edgeOwner.set(key, t)
         else {
-          sharedEdges++
-          if (owner !== entry) transitions++
+          triNeighbours[t].push(ownerTri)
+          triNeighbours[ownerTri].push(t)
+          sharedEdgePairs.push([t, ownerTri])
         }
       }
     }
+    // Speckle cleanup: tiny same-paint components are colour-matcher
+    // noise, not paint regions (e.g. Expensive Black Leather tris
+    // scattered through the Nosferatu chest flap render as bright
+    // white diamonds against the rough-1 cloth in Blender/HDRI).
+    // Components under 6 triangles take their majority neighbour paint;
+    // coherent regions (glass pane, breast plates, buckles) are far
+    // larger and untouched.
+    {
+      const minRegionTris = 6
+      const visited = new Uint8Array(triCount)
+      const pending = []
+      for (let s = 0; s < triCount; s++) {
+        if (visited[s]) continue
+        const entry = triEntry[s]
+        const comp = []
+        const stack = [s]
+        visited[s] = 1
+        while (stack.length) {
+          const cur = stack.pop()
+          comp.push(cur)
+          for (const nb of triNeighbours[cur]) {
+            if (!visited[nb] && triEntry[nb] === entry) { visited[nb] = 1; stack.push(nb) }
+          }
+        }
+        if (comp.length >= minRegionTris) continue
+        const counts = new Map()
+        for (const cur of comp) {
+          for (const nb of triNeighbours[cur]) {
+            if (triEntry[nb] !== entry) counts.set(triEntry[nb], (counts.get(triEntry[nb]) || 0) + 1)
+          }
+        }
+        if (!counts.size) continue
+        let bestEntry = null; let bestCount = -1
+        for (const [e, n] of counts) if (n > bestCount) { bestCount = n; bestEntry = e }
+        pending.push([comp, bestEntry])
+      }
+      for (const [comp, e] of pending) for (const cur of comp) triEntry[cur] = e
+    }
+    const byEntry = new Map()
+    for (let t = 0; t < triCount; t++) {
+      const entry = triEntry[t]
+      let arr = byEntry.get(entry)
+      if (!arr) { arr = []; byEntry.set(entry, arr) }
+      arr.push(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2])
+    }
     if (byEntry.size <= 1) return null
+    const sharedEdges = sharedEdgePairs.length
+    let transitions = 0
+    for (const [ta, tb] of sharedEdgePairs) if (triEntry[ta] !== triEntry[tb]) transitions++
     // Alpha-mixed meshes (transparent glass + opaque frame in one mesh)
     // must split even when region boundaries speckle: a single material
     // cannot be both transparent and opaque, so the gate never rejects
