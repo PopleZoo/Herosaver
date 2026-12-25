@@ -756,6 +756,11 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
     // HeroForge physical packing: R = roughness, G = metalness.
     // glTF metallicRoughnessTexture wants G = roughness, B = metalness.
     // Background texels (rough=metal=0) become fully rough, not mirror.
+    // Roughness floor (112/255 ≈ 0.44): HF roughness texels are stylised
+    // lows that mirror-sharpen in Blender's GGX — white glints crawling
+    // over hair strands and facet bumps on armour/pauldron segments
+    // where HF shows smooth painted surfaces. The floor softens
+    // highlights to broad epoxy sheen without flattening the variation.
     const ctx = out.getContext('2d')
     const image = ctx.getImageData(0, 0, out.width, out.height)
     const data = image.data
@@ -763,7 +768,7 @@ const cropCanvas = (src, rect, label, repackPhysical = false, normalizeEmissive 
       const rough = data[k]
       const metal = data[k + 1]
       data[k] = 255
-      data[k + 1] = rough === 0 && metal === 0 ? 255 : rough
+      data[k + 1] = rough === 0 && metal === 0 ? 255 : Math.max(rough, 112)
       data[k + 2] = metal
       data[k + 3] = 255
     }
