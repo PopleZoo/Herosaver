@@ -354,6 +354,20 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
 
+// Dielectric specular (F0) per surface, as KHR_materials_specular factors.
+// Calibrated from the removed Blender plugin's per-surface specular table
+// (its values were Blender Specular IOR Levels; glTF factor = level x 2).
+// HF's shader has essentially no env-specular on matte families; exporting
+// the glTF default (1.0) veins holster folds and glints hair in Blender.
+const SPECULAR_FACTOR = {
+  skin: 0.08, fur: 0, hair: 0.2, cloth: 0, leather: 0.2, metal: 0.6,
+  bone: 0.2, eye: 1, teeth: 1, gem: 1, glass: 1, flame: 0, paint: 0.2,
+  wood: 0.2, stone: 0.2, plastic: 1, paper: 0, rubber: 0.2, water: 1,
+  plant: 0.2, food: 0.2, wax: 0.2, special: 0.2, misc: 0.2, generic: 0.2,
+  unpainted: 0.2
+}
+const specularFactorFor = surface => (surface && SPECULAR_FACTOR[surface] !== undefined) ? SPECULAR_FACTOR[surface] : 0.2
+
 // Surfaces that are actually see-through in HeroForge: every paint with a real
 // alpha below 1 belongs to one of these (gems, potions/stained glass, flames).
 // Other paints carry alpha values for the preview renderer but are drawn
@@ -1583,6 +1597,8 @@ window.saveGlbExact = async () => {
         flatColor = mid.map(srgbToLinear)
       }
 
+      const surf = rpbr.surface || ''
+      const isGlossySurf = surf === 'metal' || surf === 'plastic' || surf === 'glass' || surf === 'gem' || rAlpha < 0.5
       meshDatas.push({
         name: dm.name,
         positions: dm.baked.positions,
@@ -1605,15 +1621,17 @@ window.saveGlbExact = async () => {
           // the painted base colour dominates, with a clearcoat floor
           // for the glossy epoxy look that matches HF and suits
           // transparent plastics (user preference, recorded 2026-12-25).
-          metallic: physicalUrl ? 0.1 : (stats ? (isMetalResponse ? 0.15 : Math.min(rpbr.metallic, 0.1)) : Math.min(rpbr.metallic, 0.15)),
+          // Matte surfaces additionally get metallic 0, no sheen and no
+          // clearcoat: Phase-0 Blender toggles (Specular IOR Level 0 /
+          // Sheen Weight 0) restored leather brown + saturation, proving
+          // dielectric specular + grey sheen vein the folds — roughness
+          // floors alone could not fix grazing-angle Fresnel.
+          metallic: physicalUrl ? (surf === 'metal' ? 0.1 : 0) : (stats ? (isMetalResponse ? 0.15 : Math.min(rpbr.metallic, 0.1)) : Math.min(rpbr.metallic, 0.15)),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          clearcoat: (rpbr.surface === 'metal' || rpbr.surface === 'plastic' || rAlpha < 0.5)
-            ? Math.max(rpbr.clearcoat || 0, 0.6)
-            // Matte surfaces (leather/cloth/skin/hair): cap clearcoat so
-            // sculpted folds don't pick up white env sheen veins in
-            // Blender (holster leather) where HF shades them flat.
-            : Math.min(rpbr.clearcoat || 0, 0.05),
-          sheenFactor: rpbr.sheen,
+          clearcoat: isGlossySurf ? Math.max(rpbr.clearcoat || 0, surf === 'metal' ? 0.3 : 0.6) : 0,
+          clearcoatRoughness: surf === 'metal' ? 0.5 : undefined,
+          sheenFactor: isGlossySurf ? rpbr.sheen : 0,
+          specularFactor: specularFactorFor(surf),
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no

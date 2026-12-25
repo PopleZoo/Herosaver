@@ -134,6 +134,14 @@ class GlbBuilder {
       }
       this.extensionsUsed.add('KHR_materials_clearcoat')
     }
+    if (group.specularFactor !== undefined) {
+      // 0 is meaningful (kill dielectric env reflection) — no truthiness guard.
+      material.extensions = material.extensions || {}
+      const spec = { specularFactor: group.specularFactor }
+      if (group.specularColorFactor) spec.specularColorFactor = group.specularColorFactor
+      material.extensions.KHR_materials_specular = spec
+      this.extensionsUsed.add('KHR_materials_specular')
+    }
     if (group.extras) material.extras = group.extras
     if (group.occlusion) material.occlusionTexture = this.texInfo(group.occlusion, group.occlusionTransform)
     if (group.normalMap) material.normalTexture = this.texInfo(group.normalMap, group.normalTransform)
