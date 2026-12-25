@@ -1603,7 +1603,12 @@ window.saveGlbExact = async () => {
           // transparent plastics (user preference, recorded 2026-12-25).
           metallic: physicalUrl ? 0.1 : (stats ? (isMetalResponse ? 0.15 : Math.min(rpbr.metallic, 0.1)) : Math.min(rpbr.metallic, 0.15)),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          clearcoat: (rpbr.surface === 'metal' || rpbr.surface === 'plastic' || rAlpha < 0.5) ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
+          clearcoat: (rpbr.surface === 'metal' || rpbr.surface === 'plastic' || rAlpha < 0.5)
+            ? Math.max(rpbr.clearcoat || 0, 0.6)
+            // Matte surfaces (leather/cloth/skin/hair): cap clearcoat so
+            // sculpted folds don't pick up white env sheen veins in
+            // Blender (holster leather) where HF shades them flat.
+            : Math.min(rpbr.clearcoat || 0, 0.2),
           sheenFactor: rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
