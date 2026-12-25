@@ -354,20 +354,6 @@ const FAMILY_PBR = {
 
 const familyPbr = name => FAMILY_PBR[name] || { metallic: 0, roughness: 0.6, clearcoat: 0.2 }
 
-// Dielectric specular (F0) per surface, as KHR_materials_specular factors.
-// Calibrated from the removed Blender plugin's per-surface specular table
-// (its values were Blender Specular IOR Levels; glTF factor = level x 2).
-// HF's shader has essentially no env-specular on matte families; exporting
-// the glTF default (1.0) veins holster folds and glints hair in Blender.
-const SPECULAR_FACTOR = {
-  skin: 0.08, fur: 0, hair: 0.2, cloth: 0, leather: 0.2, metal: 0.6,
-  bone: 0.2, eye: 1, teeth: 1, gem: 1, glass: 1, flame: 0, paint: 0.2,
-  wood: 0.2, stone: 0.2, plastic: 1, paper: 0, rubber: 0.2, water: 1,
-  plant: 0.2, food: 0.2, wax: 0.2, special: 0.2, misc: 0.2, generic: 0.2,
-  unpainted: 0.2
-}
-const specularFactorFor = surface => (surface && SPECULAR_FACTOR[surface] !== undefined) ? SPECULAR_FACTOR[surface] : 0.2
-
 // Surfaces that are actually see-through in HeroForge: every paint with a real
 // alpha below 1 belongs to one of these (gems, potions/stained glass, flames).
 // Other paints carry alpha values for the preview renderer but are drawn
@@ -1509,10 +1495,11 @@ window.saveGlbExact = async () => {
     } else if (hasUv) {
       baseImage = altTextureDataUrl(dm.mesh)
     }
-    // Roughness floor by surface: epoxy gloss (0.44) for metal/plastic/
-    // transparent, matte (0.7) for leather/cloth/skin/hair so those read
-    // as matte painted surfaces, not plastic (user feedback).
-    const roughFloor = (pbr.surface === 'metal' || pbr.surface === 'plastic' || (pbr.alpha !== undefined && pbr.alpha !== null && pbr.alpha < 0.5)) ? 112 : 217
+    // No roughness floor (raw HF texels): floors raised progressively
+    // (0.44→0.7→0.85) flattened texel variation and read as iffy/plastic
+    // textures in the user's HDRI viewport vs the earlier gated build
+    // (user-verified comparison, 2026-12-25). Floor param retained at 0.
+    const roughFloor = 0
     const physicalUrl = hasUv ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, roughFloor) : null
     const occlusionUrl = hasUv ? cropUrl(occlusionCanvas, dm.rect, 'occlusion') : null
     const normalUrl = normalMapDataUrl(dm.mesh)
@@ -1611,27 +1598,18 @@ window.saveGlbExact = async () => {
           image: baseImage || undefined,
           color: flatColor || undefined,
           metallicRoughness: physicalUrl || undefined,
-          // Epoxy/resin metal treatment (user-verified vs HF preview
-          // screenshot): HF metal paints are stylised painted metal —
-          // the preview shader flattens reflections into gradients.
-          // Full metallic 1.0 in Blender mirrors the env per facet and
-          // reads as cracked molten chrome on hair strands/armour
-          // plates; even 0.4 washed painted armour (dark slate in HF)
-          // to bright silver mirror in Blender. Cap metallic at 0.1 so
-          // the painted base colour dominates, with a clearcoat floor
-          // for the glossy epoxy look that matches HF and suits
-          // transparent plastics (user preference, recorded 2026-12-25).
-          // Matte surfaces additionally get metallic 0, no sheen and no
-          // clearcoat: Phase-0 Blender toggles (Specular IOR Level 0 /
-          // Sheen Weight 0) restored leather brown + saturation, proving
-          // dielectric specular + grey sheen vein the folds — roughness
-          // floors alone could not fix grazing-angle Fresnel.
-          metallic: physicalUrl ? (surf === 'metal' ? 0.1 : 0) : (stats ? (isMetalResponse ? 0.15 : Math.min(rpbr.metallic, 0.1)) : Math.min(rpbr.metallic, 0.15)),
+          // Material factors restored to the gated-build values
+          // (882be11-era, user-verified better textures in HDRI preview):
+          // raw metallic/roughness texels at factor 1.0, sharp clearcoat,
+          // sheen on. The epoxy caps/floors/specular suppression added
+          // since (d687075..f8a1e67) progressively flattened texel
+          // variation and read as iffy/plastic textures — comparison of
+          // the three exports' GLB JSON showed identical base texels, so
+          // the difference was entirely these flattened factors.
+          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
           roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
-          clearcoat: isGlossySurf ? Math.max(rpbr.clearcoat || 0, surf === 'metal' ? 0.3 : 0.6) : 0,
-          clearcoatRoughness: surf === 'metal' ? 0.5 : undefined,
-          sheenFactor: isGlossySurf ? rpbr.sheen : 0,
-          specularFactor: specularFactorFor(surf),
+          clearcoat: isGlossySurf ? Math.max(rpbr.clearcoat || 0, 0.6) : rpbr.clearcoat,
+          sheenFactor: rpbr.sheen,
           alphaMode: rAlpha < 0.5 ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
