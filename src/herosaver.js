@@ -2161,9 +2161,10 @@ window.saveGlbExact = async () => {
           // clearcoat are per-paint scalars from the paint defs (or
           // family fallback), no MR/normal/occlusion textures anywhere
           // — texel-driven specular variation was the streak/molten-
-          // chrome source. Metal-surface paints get uniform rough 0.18
-          // (families use 0.25; loop iteration 1 per user request for a
-          // little more metal shine, fundamentals unchanged). Breast plates get
+          // chrome source. Metal-surface paints get the families'
+          // uniform rough 0.25 (dull light-grey metal like HF; a loop
+          // test at 0.18 read dark/sharp mirror instead and was reverted).
+          // Breast plates get
           // their metal from the split Gun Metal regions, straps stay
           // leather-matte. Sheen is the families grey scalar (per-texel
           // sheen texels sparkled on hair/armour in comparison renders).
@@ -2172,7 +2173,7 @@ window.saveGlbExact = async () => {
           // def metal 0 but families scalar 0.3 from bake texels).
           metallic: (rpbr.metallic === 0 && surf === 'gem') ? familyPbr('gem').metallic
             : (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic,
-          roughness: surf === 'metal' ? 0.18 : rpbr.roughness,
+          roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
           clearcoat: rpbr.clearcoat,
           sheenFactor: rpbr.sheen,
           alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
