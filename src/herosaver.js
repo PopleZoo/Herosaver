@@ -1581,13 +1581,13 @@ window.saveGlbExact = async () => {
     // (light-grey pieces on opposing sides of the pairs). Keep the
     // physical texture (bake zones are symmetric) and don't split.
     const isSmallKit = /^k_\d+$/.test(dm.name) && dm.baked.indices.length / 3 < 3000
-    // Small kits: uniform roughness 90 (0.35) + metalness texels x0.55 —
+    // Small kits: uniform roughness 90 (0.35) + metalness texels x0.3 —
     // mirrored pairs bake with asymmetric gloss zones (one side glossy
     // rough~0.28 mirrors silver, the other matte rough~0.68 shows
     // brass/blue diffuse); shared shiny roughness symmetrizes them,
     // and 0.55 metalness keeps diffuse brass/blue colour visible
     // through the shine (full metalness washed to plain light grey).
-    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, isSmallKit ? 0.55 : 1, isSmallKit ? 90 : 0) : null
+    const physicalUrl = (hasUv && (isBodyMesh || isSmallKit)) ? cropUrl(physicalCanvas, dm.rect, 'physical', true, false, 0, isSmallKit ? 0.3 : 1, isSmallKit ? 90 : 0) : null
     // Face-sampled colour alpha from the shared atlas: HF translucency is
     // driven by colour-atlas alpha (diffuseAlpha in shaderkit), which can
     // be low on actual surface texels (arm glass) even when paint alpha
