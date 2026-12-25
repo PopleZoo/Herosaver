@@ -1620,7 +1620,11 @@ window.saveGlbExact = async () => {
     // the atlas texels — HF shades it with a single material. Splitting
     // it only introduces clearcoat/sheen discontinuities that read as
     // cracked plates along the jaw/beard (Eloise face: 9 regions).
-    const isFace = dm.name === 'face' || dm.name === 'faceUpper'
+    // Body meshes (bodyLower/bodyUpper) likewise stay unsplit: colour-
+    // matched zones speckle the neck collar into faceted checker plates
+    // (families comparison); breast plates/straps live on the chest mesh,
+    // which does split.
+    const isFace = dm.name === 'face' || dm.name === 'faceUpper' || dm.name === 'bodyUpper' || dm.name === 'bodyLower'
     if (!isEye && !isTeeth && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
@@ -1632,14 +1636,11 @@ window.saveGlbExact = async () => {
       // Emissive map texels already carry colour/intensity (white factor);
       // scalar-only regions glow with their own paint colour.
       const rEmissive = emissiveMapUrl ? [1, 1, 1] : rpbr.emissive
-      // Map strength 0.4 (not verbatim 1.0): bake texels include broad dim
-      // washes (skin red-brown gradient across face/ears/neck, clothing
-      // glow gradients) that are negligible under HeroForge's bright
-      // studio lighting but read as glowing red marks / mint slabs in a
-      // dimly lit Blender scene. 0.4 keeps saturated tentacle/vein texels
-      // visibly glowing while washes drop below notice. (Direct's original
-      // recipe used 0.6; user feedback on the 1.0 hybrid was "overpowering".)
-      const rEmissiveStrength = emissiveMapUrl ? 0.4 : (rpbr.emissive && !noEmissive ? 1.0 : undefined)
+      // Map strength 0.15 (families export has no emissive at all and
+      // reads correct): bake texels include broad dim washes that blow
+      // out cyan/white in Blender at 0.4-1.0. 0.15 keeps saturated
+      // tentacle/vein texels visibly glowing without the wash.
+      const rEmissiveStrength = emissiveMapUrl ? 0.15 : (rpbr.emissive && !noEmissive ? 1.0 : undefined)
 
       let flatColor = null
       if (!baseImage && rpbr.stops && rpbr.stops.length) {
@@ -1653,6 +1654,10 @@ window.saveGlbExact = async () => {
 
       const surf = rpbr.surface || ''
       const isGlossySurf = surf === 'metal' || surf === 'plastic' || surf === 'glass' || surf === 'gem' || rAlpha < 0.5
+      // Per-texel sheen only where the paint actually sheens (families
+      // gates sheen by paint def too); otherwise A-texel sparkle appears
+      // on hair/armour where HF sheen is zero.
+      const useSheenTex = !!(sheenUrl && rpbr.sheen > 0.02)
       // Sheen tint: dominant paint colour (linearised), matching HF's
       // diffuse-tinted sheen instead of uniform grey.
       let sheenTint = [1, 1, 1]
@@ -1687,9 +1692,9 @@ window.saveGlbExact = async () => {
           metallic: rpbr.metallic,
           roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
           clearcoat: rpbr.clearcoat,
-          sheen: sheenUrl || undefined,
-          sheenColorFactor: sheenUrl ? sheenTint : undefined,
-          sheenFactor: sheenUrl ? undefined : rpbr.sheen,
+          sheen: useSheenTex ? sheenUrl : undefined,
+          sheenColorFactor: useSheenTex ? sheenTint : undefined,
+          sheenFactor: useSheenTex ? undefined : rpbr.sheen,
           alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
