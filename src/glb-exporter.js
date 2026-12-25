@@ -128,7 +128,9 @@ class GlbBuilder {
       material.extensions = material.extensions || {}
       material.extensions.KHR_materials_clearcoat = {
         clearcoatFactor: group.clearcoat,
-        clearcoatRoughnessFactor: 0.1
+        // Soft resin dome highlights (0.1 mirror-sharp clearcoat reads as
+        // cracked chrome facets in Blender).
+        clearcoatRoughnessFactor: group.clearcoatRoughness !== undefined ? group.clearcoatRoughness : 0.3
       }
       this.extensionsUsed.add('KHR_materials_clearcoat')
     }
