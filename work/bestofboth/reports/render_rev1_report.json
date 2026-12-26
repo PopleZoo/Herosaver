@@ -1,0 +1,105 @@
+{
+  "note": "800px renders; lum 0-255 sRGB; mean_lum/p90_lum at alpha>128, alpha10_* simple RGB-mean stats at alpha>10; clasps box x250-650 y450-800 on clasps render; torso box x220-580 y380-760 on front render",
+  "calibration_target": {
+    "families_clasps": "~-42/93",
+    "families_torso": "~-40/91"
+  },
+  "results": {
+    "rev1_candidate_clasps.png": {
+      "box": [
+        250,
+        450,
+        650,
+        800
+      ],
+      "mean_lum": 38.13,
+      "p90_lum": 83.58,
+      "median_lum": 28.51,
+      "pixels": 123198,
+      "alpha10_mean_lum": 38.23,
+      "alpha10_p90_lum": 84.16,
+      "alpha10_median_lum": 28.58,
+      "alpha10_pixels": 123562
+    },
+    "rev1_candidate_front.png": {
+      "box": [
+        220,
+        380,
+        580,
+        760
+      ],
+      "mean_lum": 35.52,
+      "p90_lum": 68.52,
+      "median_lum": 29.08,
+      "pixels": 110541,
+      "alpha10_mean_lum": 35.63,
+      "alpha10_p90_lum": 69.09,
+      "alpha10_median_lum": 29.15,
+      "alpha10_pixels": 111166
+    },
+    "rev1_combined7_clasps.png": {
+      "box": [
+        250,
+        450,
+        650,
+        800
+      ],
+      "mean_lum": 33.91,
+      "p90_lum": 83.01,
+      "median_lum": 22.01,
+      "pixels": 123198,
+      "alpha10_mean_lum": 33.99,
+      "alpha10_p90_lum": 83.16,
+      "alpha10_median_lum": 22.08,
+      "alpha10_pixels": 123562
+    },
+    "rev1_combined7_front.png": {
+      "box": [
+        220,
+        380,
+        580,
+        760
+      ],
+      "mean_lum": 30.65,
+      "p90_lum": 65.53,
+      "median_lum": 22.51,
+      "pixels": 110541,
+      "alpha10_mean_lum": 30.75,
+      "alpha10_p90_lum": 66.08,
+      "alpha10_median_lum": 22.58,
+      "alpha10_pixels": 111166
+    },
+    "rev1_families_clasps.png": {
+      "box": [
+        250,
+        450,
+        650,
+        800
+      ],
+      "mean_lum": 40.39,
+      "p90_lum": 88.58,
+      "median_lum": 28.37,
+      "pixels": 123687,
+      "alpha10_mean_lum": 40.46,
+      "alpha10_p90_lum": 88.8,
+      "alpha10_median_lum": 28.43,
+      "alpha10_pixels": 124051
+    },
+    "rev1_families_front.png": {
+      "box": [
+        220,
+        380,
+        580,
+        760
+      ],
+      "mean_lum": 38.35,
+      "p90_lum": 70.66,
+      "median_lum": 31.5,
+      "pixels": 110843,
+      "alpha10_mean_lum": 38.48,
+      "alpha10_p90_lum": 71.16,
+      "alpha10_median_lum": 31.58,
+      "alpha10_pixels": 111470
+    }
+  }
+}

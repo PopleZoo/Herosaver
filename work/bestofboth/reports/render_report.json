@@ -1,0 +1,271 @@
+{
+  "clasps_box_fractions": [
+    0.34,
+    0.6,
+    0.6,
+    0.8
+  ],
+  "note": "lum on 0-255 sRGB, buffer alpha>128 only (transparent bg excluded)",
+  "results": {
+    "candidate2_sb_clasps.png": {
+      "file": "candidate2_sb_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 48.71,
+      "p90_lum": 69.42,
+      "median_lum": 44.51
+    },
+    "candidate_agx_clasps.png": {
+      "file": "candidate_agx_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 42.52,
+      "p90_lum": 64.57,
+      "median_lum": 37.72
+    },
+    "candidate_clasps.png": {
+      "file": "candidate_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 18720,
+      "mean_lum": 30.72,
+      "p90_lum": 45.72,
+      "median_lum": 27.79
+    },
+    "candidate_hi_clasps.png": {
+      "file": "candidate_hi_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 47.39,
+      "p90_lum": 70.68,
+      "median_lum": 45.4
+    },
+    "candidate_r180_clasps.png": {
+      "file": "candidate_r180_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 34.51,
+      "p90_lum": 61.87,
+      "median_lum": 28.36
+    },
+    "candidate_r270_clasps.png": {
+      "file": "candidate_r270_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 62.2,
+      "p90_lum": 101.61,
+      "median_lum": 58.45
+    },
+    "candidate_r90_clasps.png": {
+      "file": "candidate_r90_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 24.91,
+      "p90_lum": 43.26,
+      "median_lum": 22.21
+    },
+    "candidate_sb_clasps.png": {
+      "file": "candidate_sb_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 39.22,
+      "p90_lum": 65.07,
+      "median_lum": 40.36
+    },
+    "candidate_top_clasps.png": {
+      "file": "candidate_top_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 64.12,
+      "p90_lum": 88.93,
+      "median_lum": 59.51
+    },
+    "combined7_clasps.png": {
+      "file": "combined7_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 18720,
+      "mean_lum": 28.33,
+      "p90_lum": 52.14,
+      "median_lum": 28.0
+    },
+    "fam_agx_clasps.png": {
+      "file": "fam_agx_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 55.68,
+      "p90_lum": 84.79,
+      "median_lum": 56.43
+    },
+    "fam_clasps.png": {
+      "file": "fam_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 18720,
+      "mean_lum": 39.32,
+      "p90_lum": 58.44,
+      "median_lum": 40.0
+    },
+    "fam_hi_clasps.png": {
+      "file": "fam_hi_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 76.89,
+      "p90_lum": 100.15,
+      "median_lum": 79.94
+    },
+    "fam_r180_clasps.png": {
+      "file": "fam_r180_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 66.63,
+      "p90_lum": 122.16,
+      "median_lum": 55.99
+    },
+    "fam_r270_clasps.png": {
+      "file": "fam_r270_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 111.84,
+      "p90_lum": 181.54,
+      "median_lum": 106.8
+    },
+    "fam_r90_clasps.png": {
+      "file": "fam_r90_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 44.44,
+      "p90_lum": 64.28,
+      "median_lum": 44.43
+    },
+    "fam_sb_clasps.png": {
+      "file": "fam_sb_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 60.82,
+      "p90_lum": 87.42,
+      "median_lum": 61.86
+    },
+    "fam_top_clasps.png": {
+      "file": "fam_top_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 81.27,
+      "p90_lum": 117.01,
+      "median_lum": 82.57
+    },
+    "probe_candidate_clasps.png": {
+      "file": "probe_candidate_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 8320,
+      "mean_lum": 47.04,
+      "p90_lum": 60.59,
+      "median_lum": 47.28
+    },
+    "v2_clasps.png": {
+      "file": "v2_clasps.png",
+      "box": [
+        0.34,
+        0.6,
+        0.6,
+        0.8
+      ],
+      "box_pixels": 12000,
+      "mean_lum": 47.76,
+      "p90_lum": 75.79,
+      "median_lum": 46.58
+    }
+  }
+}

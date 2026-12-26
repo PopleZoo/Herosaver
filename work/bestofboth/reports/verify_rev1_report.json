@@ -1,0 +1,1288 @@
+{
+  "tri_counts": {
+    "output": 130290,
+    "v2": 130290,
+    "v1": 130290,
+    "families": 137659
+  },
+  "gates": {
+    "tri_count_130290": {
+      "pass": true,
+      "detail": {
+        "output": 130290,
+        "v2": 130290,
+        "v1": 130290
+      }
+    },
+    "position_identity_vs_v2_v1": {
+      "pass": true,
+      "detail": {
+        "out_vs_v2_missing": 0,
+        "out_vs_v2_extra": 0,
+        "v2_vs_v1_missing": 0,
+        "v2_vs_v1_extra": 0,
+        "max_deviation": 0
+      }
+    },
+    "glb_validity": {
+      "pass": true,
+      "detail": {
+        "nan": 0,
+        "bad_index_prims": 0,
+        "degenerate_out": 0,
+        "degenerate_v2": 0,
+        "prims": 57,
+        "materials": 57,
+        "textures": 1
+      }
+    },
+    "criterion1_plate_area_scalar_purity": {
+      "pass": true,
+      "detail": {
+        "plate_area_definition": "chest tris, centroid-to-centroid nearest families base==Gun Metal (reviewer rev0 audit)",
+        "plate_area_tris_cen2cen_Gun_chest": 1029,
+        "wrong_scalar_tris_cen2cen": 0,
+        "examples_cen2cen": [],
+        "assigned_paint_breakdown_cen2cen": {
+          "Gun Metal (139)": 1024,
+          "Gun Metal (36)": 5
+        },
+        "plate_area_tris_point2tri_Gun_chest": 912,
+        "wrong_scalar_tris_point2tri": 0,
+        "assigned_paint_breakdown_point2tri": {
+          "Gun Metal (36)": 41,
+          "Gun Metal (139)": 871
+        }
+      }
+    },
+    "families_scalar_clones": {
+      "pass": true,
+      "detail": {
+        "mismatches": [],
+        "output_materials": [
+          " 1",
+          "Basic skin tone 1",
+          "Black Understeel (1)",
+          "Boot Leather 2",
+          "Charcoal Cashmere Tuned blue (102)",
+          "Charcoal Cashmere Tuned blue (120)",
+          "Charcoal Cashmere Tuned blue (126)",
+          "Charcoal Cashmere Tuned blue (140)",
+          "Deep Bronze",
+          "Expensive Black Leather",
+          "Gun Metal (139)",
+          "Gun Metal (36)",
+          "Nosferatu Cloak (135)",
+          "Nosferatu Cloak (148)",
+          "Nosferatu Cloak (149)",
+          "Rune Trim",
+          "Tattoo",
+          "Tiny Tiefling Blue",
+          "dummy dark",
+          "paint_113",
+          "paint_131",
+          "paint_37",
+          "plastic",
+          "eyeR",
+          "eyeL",
+          "k_16",
+          "k_17",
+          "k_18",
+          "k_19",
+          "k_21",
+          "k_23",
+          "k_20",
+          "k_12",
+          "k_22",
+          "k_22",
+          "k_22",
+          "k_22",
+          "k_30",
+          "k_30",
+          "k_31",
+          "k_31",
+          "k_11",
+          "k_11",
+          "k_11",
+          "k_29",
+          "k_29",
+          "k_29",
+          "humanEarLowerR",
+          "humanEarLowerR",
+          "humanEarLowerL",
+          "humanEarLowerL",
+          "face",
+          "humanTongue",
+          "teethHumanLowerMiddle",
+          "teethHumanUpperMiddle",
+          "eyebrowL",
+          "eyebrowR"
+        ]
+      }
+    },
+    "criterion3_face_single_prim_16832": {
+      "pass": true,
+      "detail": [
+        {
+          "mat": "face",
+          "face_tris": 16832,
+          "prim_tris": 16832
+        }
+      ]
+    },
+    "criterion4_normal_deviation": {
+      "pass": true,
+      "detail": {
+        "corners": 390870,
+        "max_deg": 29.9979,
+        "pct_over_90": 0.0,
+        "pct_over_30": 0.0,
+        "excluded_head_max_deg": 0.0
+      }
+    },
+    "criterion4b_metals_head_normals_verbatim": {
+      "pass": true,
+      "detail": {
+        "tris_verbatim_set": 90130,
+        "metal_tris": 29772,
+        "excluded_tris": 60358,
+        "max_deg_verbatim_set": 0.0,
+        "max_deg_metals": 0.0,
+        "max_deg_excluded": 0.0
+      }
+    },
+    "criterion5_texel_means_Gun139_BlackUndersteel_within5pct_hue": {
+      "pass": false,
+      "detail": {
+        "fails": [
+          "Black Understeel (1)",
+          "Gun Metal (139)"
+        ],
+        "Gun139": {
+          "out_mean": [
+            59.97,
+            53.81,
+            51.0
+          ],
+          "fam_mean": [
+            65.52,
+            58.93,
+            55.58
+          ],
+          "out_lum": 54.91,
+          "fam_lum": 60.09,
+          "lum_pct": 8.62,
+          "pct_per_channel": [
+            8.47,
+            8.7,
+            8.24
+          ],
+          "max_pct": 8.7,
+          "hue_RG_out": 1.1146,
+          "hue_RG_fam": 1.1118,
+          "hue_RG_pct": 0.25,
+          "hue_BG_out": 0.9479,
+          "hue_BG_fam": 0.9432,
+          "hue_BG_pct": 0.5
+        },
+        "BlackUndersteel1": {
+          "out_mean": [
+            63.0,
+            62.61,
+            62.31
+          ],
+          "fam_mean": [
+            74.63,
+            74.69,
+            74.61
+          ],
+          "out_lum": 62.67,
+          "fam_lum": 74.67,
+          "lum_pct": 16.08,
+          "pct_per_channel": [
+            15.58,
+            16.18,
+            16.49
+          ],
+          "max_pct": 16.49,
+          "hue_RG_out": 1.0063,
+          "hue_RG_fam": 0.9992,
+          "hue_RG_pct": 0.71,
+          "hue_BG_out": 0.9952,
+          "hue_BG_fam": 0.9989,
+          "hue_BG_pct": 0.37
+        }
+      }
+    },
+    "criterion5b_head_texels_retained_vs_v2": {
+      "pass": true,
+      "detail": {
+        "tris": 60358,
+        "out_mean": [
+          124.99,
+          91.3,
+          70.61
+        ],
+        "v2_mean": [
+          125.0,
+          91.31,
+          70.62
+        ],
+        "lum_pct": 0.01,
+        "max_pct_channel": 0.03
+      }
+    },
+    "criterion6_watertight_spread_computed": {
+      "pass": true,
+      "detail": {
+        "output": {
+          "vertices": 94878,
+          "exact_position_groups": 65367,
+          "max_spread_within_exact_group": 0.0,
+          "distinct_near_duplicate_pairs_lt_0.002": 1735465
+        },
+        "v2": {
+          "vertices": 137170,
+          "exact_position_groups": 65367,
+          "max_spread_within_exact_group": 0.0,
+          "distinct_near_duplicate_pairs_lt_0.002": 1735465
+        }
+      }
+    }
+  },
+  "unmatched_output_tris": 0,
+  "metal_zone_info": {
+    "breast_plates_v2_chest_Gun": {
+      "tris": 706,
+      "bad_scalars": 130,
+      "breakdown": {
+        "Charcoal Cashmere Tuned blue (102)": 41,
+        "Expensive Black Leather": 79,
+        "Gun Metal (139)": 574,
+        "Nosferatu Cloak (135)": 9,
+        "Rune Trim": 1,
+        "Boot Leather 2": 1,
+        "Deep Bronze": 1
+      }
+    },
+    "clasp_k24_all": {
+      "tris": 3846,
+      "bad_scalars": 895,
+      "breakdown": {
+        "Charcoal Cashmere Tuned blue (120)": 731,
+        "Rune Trim": 2545,
+        "Deep Bronze": 398,
+        "Nosferatu Cloak (149)": 4,
+        "Nosferatu Cloak (135)": 5,
+        "Boot Leather 2": 7,
+        "dummy dark": 115,
+        " 1": 2,
+        "Charcoal Cashmere Tuned blue (140)": 3,
+        "Gun Metal (139)": 6,
+        "plastic": 17,
+        "Charcoal Cashmere Tuned blue (102)": 13
+      }
+    },
+    "sleeve_k6_k7": {
+      "tris": 5768,
+      "bad_scalars": 79,
+      "breakdown": {
+        "Deep Bronze": 1695,
+        "plastic": 51,
+        "Charcoal Cashmere Tuned blue (102)": 28,
+        "Rune Trim": 3982,
+        "Gun Metal (139)": 12
+      }
+    },
+    "sleeve_k2_k14_k15": {
+      "tris": 1536,
+      "bad_scalars": 62,
+      "breakdown": {
+        "Tiny Tiefling Blue": 1474,
+        "plastic": 59,
+        "Nosferatu Cloak (149)": 3
+      }
+    }
+  },
+  "texel_means_per_variant": {
+    " 1": {
+      "out_mean": [
+        60.46,
+        60.28,
+        59.85
+      ],
+      "fam_mean": [
+        60.49,
+        60.15,
+        60.06
+      ],
+      "out_lum": 60.29,
+      "fam_lum": 60.21,
+      "lum_pct": 0.13,
+      "pct_per_channel": [
+        0.05,
+        0.23,
+        0.35
+      ],
+      "max_pct": 0.35,
+      "hue_RG_out": 1.0028,
+      "hue_RG_fam": 1.0057,
+      "hue_RG_pct": 0.28,
+      "hue_BG_out": 0.9928,
+      "hue_BG_fam": 0.9985,
+      "hue_BG_pct": 0.57
+    },
+    "Basic skin tone 1": {
+      "out_mean": [
+        212.69,
+        162.58,
+        119.58
+      ],
+      "fam_mean": [
+        222.21,
+        166.64,
+        120.95
+      ],
+      "out_lum": 170.13,
+      "fam_lum": 175.16,
+      "lum_pct": 2.87,
+      "pct_per_channel": [
+        4.29,
+        2.44,
+        1.13
+      ],
+      "max_pct": 4.29,
+      "hue_RG_out": 1.3082,
+      "hue_RG_fam": 1.3335,
+      "hue_RG_pct": 1.9,
+      "hue_BG_out": 0.7355,
+      "hue_BG_fam": 0.7258,
+      "hue_BG_pct": 1.34
+    },
+    "Black Understeel (1)": {
+      "out_mean": [
+        63.0,
+        62.61,
+        62.31
+      ],
+      "fam_mean": [
+        74.63,
+        74.69,
+        74.61
+      ],
+      "out_lum": 62.67,
+      "fam_lum": 74.67,
+      "lum_pct": 16.08,
+      "pct_per_channel": [
+        15.58,
+        16.18,
+        16.49
+      ],
+      "max_pct": 16.49,
+      "hue_RG_out": 1.0063,
+      "hue_RG_fam": 0.9992,
+      "hue_RG_pct": 0.71,
+      "hue_BG_out": 0.9952,
+      "hue_BG_fam": 0.9989,
+      "hue_BG_pct": 0.37
+    },
+    "Boot Leather 2": {
+      "out_mean": [
+        17.27,
+        10.49,
+        4.5
+      ],
+      "fam_mean": [
+        17.7,
+        10.52,
+        4.13
+      ],
+      "out_lum": 11.5,
+      "fam_lum": 11.58,
+      "lum_pct": 0.71,
+      "pct_per_channel": [
+        2.4,
+        0.25,
+        9.08
+      ],
+      "max_pct": 9.08,
+      "hue_RG_out": 1.6463,
+      "hue_RG_fam": 1.6826,
+      "hue_RG_pct": 2.16,
+      "hue_BG_out": 0.4292,
+      "hue_BG_fam": 0.3925,
+      "hue_BG_pct": 9.36
+    },
+    "Charcoal Cashmere Tuned blue (102)": {
+      "out_mean": [
+        21.27,
+        26.08,
+        26.08
+      ],
+      "fam_mean": [
+        21.08,
+        25.73,
+        25.8
+      ],
+      "out_lum": 25.06,
+      "fam_lum": 24.75,
+      "lum_pct": 1.27,
+      "pct_per_channel": [
+        0.93,
+        1.37,
+        1.08
+      ],
+      "max_pct": 1.37,
+      "hue_RG_out": 0.8156,
+      "hue_RG_fam": 0.8191,
+      "hue_RG_pct": 0.43,
+      "hue_BG_out": 0.9998,
+      "hue_BG_fam": 1.0025,
+      "hue_BG_pct": 0.28
+    },
+    "Charcoal Cashmere Tuned blue (120)": {
+      "out_mean": [
+        52.88,
+        65.93,
+        64.59
+      ],
+      "fam_mean": [
+        52.71,
+        66.47,
+        65.03
+      ],
+      "out_lum": 63.06,
+      "fam_lum": 63.44,
+      "lum_pct": 0.6,
+      "pct_per_channel": [
+        0.32,
+        0.82,
+        0.68
+      ],
+      "max_pct": 0.82,
+      "hue_RG_out": 0.8021,
+      "hue_RG_fam": 0.793,
+      "hue_RG_pct": 1.15,
+      "hue_BG_out": 0.9797,
+      "hue_BG_fam": 0.9784,
+      "hue_BG_pct": 0.14
+    },
+    "Charcoal Cashmere Tuned blue (126)": {
+      "out_mean": [
+        47.78,
+        49.83,
+        49.74
+      ],
+      "fam_mean": [
+        48.83,
+        51.52,
+        51.48
+      ],
+      "out_lum": 49.39,
+      "fam_lum": 50.95,
+      "lum_pct": 3.07,
+      "pct_per_channel": [
+        2.16,
+        3.29,
+        3.38
+      ],
+      "max_pct": 3.38,
+      "hue_RG_out": 0.9588,
+      "hue_RG_fam": 0.9477,
+      "hue_RG_pct": 1.17,
+      "hue_BG_out": 0.9983,
+      "hue_BG_fam": 0.9991,
+      "hue_BG_pct": 0.09
+    },
+    "Charcoal Cashmere Tuned blue (140)": {
+      "out_mean": [
+        48.84,
+        52.05,
+        52.85
+      ],
+      "fam_mean": [
+        50.58,
+        53.98,
+        55.09
+      ],
+      "out_lum": 51.42,
+      "fam_lum": 53.34,
+      "lum_pct": 3.59,
+      "pct_per_channel": [
+        3.45,
+        3.58,
+        4.07
+      ],
+      "max_pct": 4.07,
+      "hue_RG_out": 0.9384,
+      "hue_RG_fam": 0.9371,
+      "hue_RG_pct": 0.13,
+      "hue_BG_out": 1.0155,
+      "hue_BG_fam": 1.0206,
+      "hue_BG_pct": 0.51
+    },
+    "Deep Bronze": {
+      "out_mean": [
+        44.24,
+        70.56,
+        75.27
+      ],
+      "fam_mean": [
+        43.72,
+        71.26,
+        76.01
+      ],
+      "out_lum": 65.31,
+      "fam_lum": 65.75,
+      "lum_pct": 0.67,
+      "pct_per_channel": [
+        1.18,
+        0.98,
+        0.98
+      ],
+      "max_pct": 1.18,
+      "hue_RG_out": 0.627,
+      "hue_RG_fam": 0.6136,
+      "hue_RG_pct": 2.18,
+      "hue_BG_out": 1.0667,
+      "hue_BG_fam": 1.0668,
+      "hue_BG_pct": 0.0
+    },
+    "Expensive Black Leather": {
+      "out_mean": [
+        31.56,
+        31.36,
+        31.43
+      ],
+      "fam_mean": [
+        31.73,
+        31.52,
+        31.57
+      ],
+      "out_lum": 31.41,
+      "fam_lum": 31.57,
+      "lum_pct": 0.51,
+      "pct_per_channel": [
+        0.55,
+        0.5,
+        0.44
+      ],
+      "max_pct": 0.55,
+      "hue_RG_out": 1.0063,
+      "hue_RG_fam": 1.0069,
+      "hue_RG_pct": 0.05,
+      "hue_BG_out": 1.0024,
+      "hue_BG_fam": 1.0018,
+      "hue_BG_pct": 0.06
+    },
+    "Gun Metal (139)": {
+      "out_mean": [
+        59.97,
+        53.81,
+        51.0
+      ],
+      "fam_mean": [
+        65.52,
+        58.93,
+        55.58
+      ],
+      "out_lum": 54.91,
+      "fam_lum": 60.09,
+      "lum_pct": 8.62,
+      "pct_per_channel": [
+        8.47,
+        8.7,
+        8.24
+      ],
+      "max_pct": 8.7,
+      "hue_RG_out": 1.1146,
+      "hue_RG_fam": 1.1118,
+      "hue_RG_pct": 0.25,
+      "hue_BG_out": 0.9479,
+      "hue_BG_fam": 0.9432,
+      "hue_BG_pct": 0.5
+    },
+    "Gun Metal (36)": {
+      "out_mean": [
+        78.59,
+        71.6,
+        67.75
+      ],
+      "fam_mean": [
+        78.99,
+        70.67,
+        66.61
+      ],
+      "out_lum": 72.81,
+      "fam_lum": 72.15,
+      "lum_pct": 0.92,
+      "pct_per_channel": [
+        0.51,
+        1.32,
+        1.72
+      ],
+      "max_pct": 1.72,
+      "hue_RG_out": 1.0976,
+      "hue_RG_fam": 1.1178,
+      "hue_RG_pct": 1.8,
+      "hue_BG_out": 0.9463,
+      "hue_BG_fam": 0.9425,
+      "hue_BG_pct": 0.4
+    },
+    "Nosferatu Cloak (135)": {
+      "out_mean": [
+        17.93,
+        16.79,
+        26.59
+      ],
+      "fam_mean": [
+        17.11,
+        16.13,
+        25.92
+      ],
+      "out_lum": 17.74,
+      "fam_lum": 17.04,
+      "lum_pct": 4.1,
+      "pct_per_channel": [
+        4.81,
+        4.12,
+        2.6
+      ],
+      "max_pct": 4.81,
+      "hue_RG_out": 1.0678,
+      "hue_RG_fam": 1.0608,
+      "hue_RG_pct": 0.66,
+      "hue_BG_out": 1.5837,
+      "hue_BG_fam": 1.6073,
+      "hue_BG_pct": 1.47
+    },
+    "Nosferatu Cloak (148)": {
+      "out_mean": [
+        9.46,
+        9.45,
+        9.44
+      ],
+      "fam_mean": [
+        10.53,
+        10.52,
+        10.51
+      ],
+      "out_lum": 9.45,
+      "fam_lum": 10.52,
+      "lum_pct": 10.12,
+      "pct_per_channel": [
+        10.11,
+        10.12,
+        10.12
+      ],
+      "max_pct": 10.12,
+      "hue_RG_out": 1.0011,
+      "hue_RG_fam": 1.0011,
+      "hue_RG_pct": 0.01,
+      "hue_BG_out": 0.9991,
+      "hue_BG_fam": 0.9991,
+      "hue_BG_pct": 0.0
+    },
+    "Nosferatu Cloak (149)": {
+      "out_mean": [
+        34.31,
+        33.31,
+        37.23
+      ],
+      "fam_mean": [
+        35.77,
+        34.75,
+        38.5
+      ],
+      "out_lum": 33.81,
+      "fam_lum": 35.24,
+      "lum_pct": 4.06,
+      "pct_per_channel": [
+        4.06,
+        4.15,
+        3.3
+      ],
+      "max_pct": 4.15,
+      "hue_RG_out": 1.0301,
+      "hue_RG_fam": 1.0292,
+      "hue_RG_pct": 0.09,
+      "hue_BG_out": 1.1177,
+      "hue_BG_fam": 1.1079,
+      "hue_BG_pct": 0.89
+    },
+    "Rune Trim": {
+      "out_mean": [
+        113.91,
+        103.53,
+        90.74
+      ],
+      "fam_mean": [
+        113.34,
+        102.97,
+        90.3
+      ],
+      "out_lum": 104.81,
+      "fam_lum": 104.26,
+      "lum_pct": 0.53,
+      "pct_per_channel": [
+        0.5,
+        0.55,
+        0.49
+      ],
+      "max_pct": 0.55,
+      "hue_RG_out": 1.1003,
+      "hue_RG_fam": 1.1008,
+      "hue_RG_pct": 0.05,
+      "hue_BG_out": 0.8764,
+      "hue_BG_fam": 0.877,
+      "hue_BG_pct": 0.06
+    },
+    "Tattoo": {
+      "out_mean": [
+        46.16,
+        45.99,
+        46.01
+      ],
+      "fam_mean": [
+        46.58,
+        47.08,
+        47.04
+      ],
+      "out_lum": 46.03,
+      "fam_lum": 46.97,
+      "lum_pct": 2.01,
+      "pct_per_channel": [
+        0.91,
+        2.31,
+        2.18
+      ],
+      "max_pct": 2.31,
+      "hue_RG_out": 1.0037,
+      "hue_RG_fam": 0.9894,
+      "hue_RG_pct": 1.44,
+      "hue_BG_out": 1.0005,
+      "hue_BG_fam": 0.9992,
+      "hue_BG_pct": 0.14
+    },
+    "Tiny Tiefling Blue": {
+      "out_mean": [
+        164.05,
+        188.56,
+        211.31
+      ],
+      "fam_mean": [
+        163.65,
+        188.43,
+        210.77
+      ],
+      "out_lum": 184.99,
+      "fam_lum": 184.77,
+      "lum_pct": 0.12,
+      "pct_per_channel": [
+        0.25,
+        0.07,
+        0.25
+      ],
+      "max_pct": 0.25,
+      "hue_RG_out": 0.87,
+      "hue_RG_fam": 0.8685,
+      "hue_RG_pct": 0.18,
+      "hue_BG_out": 1.1206,
+      "hue_BG_fam": 1.1186,
+      "hue_BG_pct": 0.18
+    },
+    "dummy dark": {
+      "out_mean": [
+        58.06,
+        60.91,
+        63.11
+      ],
+      "fam_mean": [
+        57.78,
+        62.89,
+        64.73
+      ],
+      "out_lum": 60.47,
+      "fam_lum": 61.93,
+      "lum_pct": 2.37,
+      "pct_per_channel": [
+        0.49,
+        3.13,
+        2.51
+      ],
+      "max_pct": 3.13,
+      "hue_RG_out": 0.9532,
+      "hue_RG_fam": 0.9189,
+      "hue_RG_pct": 3.74,
+      "hue_BG_out": 1.036,
+      "hue_BG_fam": 1.0293,
+      "hue_BG_pct": 0.65
+    },
+    "paint_113": {
+      "out_mean": [
+        26.5,
+        16.5,
+        13.5
+      ],
+      "fam_mean": [
+        25.34,
+        16.51,
+        13.84
+      ],
+      "out_lum": 18.41,
+      "fam_lum": 18.19,
+      "lum_pct": 1.19,
+      "pct_per_channel": [
+        4.59,
+        0.05,
+        2.47
+      ],
+      "max_pct": 4.59,
+      "hue_RG_out": 1.6061,
+      "hue_RG_fam": 1.5348,
+      "hue_RG_pct": 4.65,
+      "hue_BG_out": 0.8182,
+      "hue_BG_fam": 0.8384,
+      "hue_BG_pct": 2.41
+    },
+    "paint_131": {
+      "out_mean": [
+        164.2,
+        170.0,
+        109.0
+      ],
+      "fam_mean": [
+        148.35,
+        157.7,
+        90.24
+      ],
+      "out_lum": 164.36,
+      "fam_lum": 150.84,
+      "lum_pct": 8.97,
+      "pct_per_channel": [
+        10.68,
+        7.8,
+        20.79
+      ],
+      "max_pct": 20.79,
+      "hue_RG_out": 0.9659,
+      "hue_RG_fam": 0.9408,
+      "hue_RG_pct": 2.67,
+      "hue_BG_out": 0.6412,
+      "hue_BG_fam": 0.5722,
+      "hue_BG_pct": 12.05
+    },
+    "paint_37": {
+      "out_mean": [
+        35.0,
+        113.0,
+        119.0
+      ],
+      "fam_mean": [
+        35.0,
+        113.0,
+        119.0
+      ],
+      "out_lum": 96.85,
+      "fam_lum": 96.85,
+      "lum_pct": 0.0,
+      "pct_per_channel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max_pct": 0.0,
+      "hue_RG_out": 0.3097,
+      "hue_RG_fam": 0.3097,
+      "hue_RG_pct": 0.0,
+      "hue_BG_out": 1.0531,
+      "hue_BG_fam": 1.0531,
+      "hue_BG_pct": 0.0
+    },
+    "plastic": {
+      "out_mean": [
+        18.06,
+        16.33,
+        15.03
+      ],
+      "fam_mean": [
+        18.42,
+        12.31,
+        11.35
+      ],
+      "out_lum": 16.6,
+      "fam_lum": 13.54,
+      "lum_pct": 22.61,
+      "pct_per_channel": [
+        1.92,
+        32.61,
+        32.45
+      ],
+      "max_pct": 32.61,
+      "hue_RG_out": 1.1064,
+      "hue_RG_fam": 1.4959,
+      "hue_RG_pct": 26.04,
+      "hue_BG_out": 0.9208,
+      "hue_BG_fam": 0.9219,
+      "hue_BG_pct": 0.12
+    }
+  },
+  "chest_cross_paint_edge_fraction": {
+    "output_material": {
+      "cross_edges": 1048,
+      "shared_edges": 10446,
+      "frac_pct": 10.033
+    },
+    "v2_authored_paint": {
+      "cross_edges": 2307,
+      "shared_edges": 10446,
+      "frac_pct": 22.085
+    },
+    "note": "shared-edge (2 exact vertices) pairs within chest mesh; orchestrator chest-box metric (original 4.8%) uses a spatial box/subset and is not identical"
+  },
+  "output_prims": [
+    {
+      "material": " 1",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 1679
+    },
+    {
+      "material": "Basic skin tone 1",
+      "metallic": 0,
+      "roughness": 0.7833333333333333,
+      "tris": 119
+    },
+    {
+      "material": "Black Understeel (1)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 94
+    },
+    {
+      "material": "Boot Leather 2",
+      "metallic": 0,
+      "roughness": 1,
+      "tris": 4865
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (102)",
+      "metallic": 0,
+      "roughness": 0.33,
+      "tris": 6796
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (120)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 7829
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (126)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 923
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (140)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 813
+    },
+    {
+      "material": "Deep Bronze",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 6876
+    },
+    {
+      "material": "Expensive Black Leather",
+      "metallic": 0.3,
+      "roughness": 0.5,
+      "tris": 1243
+    },
+    {
+      "material": "Gun Metal (139)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 2694
+    },
+    {
+      "material": "Gun Metal (36)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 1927
+    },
+    {
+      "material": "Nosferatu Cloak (135)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 1571
+    },
+    {
+      "material": "Nosferatu Cloak (148)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 3587
+    },
+    {
+      "material": "Nosferatu Cloak (149)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 6880
+    },
+    {
+      "material": "Rune Trim",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 16496
+    },
+    {
+      "material": "Tattoo",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 83
+    },
+    {
+      "material": "Tiny Tiefling Blue",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 1544
+    },
+    {
+      "material": "dummy dark",
+      "metallic": 1,
+      "roughness": 0.87,
+      "tris": 141
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 2
+    },
+    {
+      "material": "paint_131",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 5
+    },
+    {
+      "material": "paint_37",
+      "metallic": 0.3,
+      "roughness": 0.1,
+      "tris": 136
+    },
+    {
+      "material": "plastic",
+      "metallic": 0,
+      "roughness": 0.4,
+      "tris": 3629
+    },
+    {
+      "material": "eyeR",
+      "metallic": 0,
+      "roughness": 0.25,
+      "tris": 560
+    },
+    {
+      "material": "eyeL",
+      "metallic": 0,
+      "roughness": 0.25,
+      "tris": 560
+    },
+    {
+      "material": "k_16",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 6364
+    },
+    {
+      "material": "k_17",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 3736
+    },
+    {
+      "material": "k_18",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "k_19",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "k_21",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "k_23",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "k_20",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 2232
+    },
+    {
+      "material": "k_12",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 690
+    },
+    {
+      "material": "k_22",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 490
+    },
+    {
+      "material": "k_22",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 72
+    },
+    {
+      "material": "k_22",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 71
+    },
+    {
+      "material": "k_22",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 57
+    },
+    {
+      "material": "k_30",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 512
+    },
+    {
+      "material": "k_30",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 178
+    },
+    {
+      "material": "k_31",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 504
+    },
+    {
+      "material": "k_31",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 186
+    },
+    {
+      "material": "k_11",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 463
+    },
+    {
+      "material": "k_11",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 243
+    },
+    {
+      "material": "k_11",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 18
+    },
+    {
+      "material": "k_29",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 159
+    },
+    {
+      "material": "k_29",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 731
+    },
+    {
+      "material": "k_29",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 132
+    },
+    {
+      "material": "humanEarLowerR",
+      "metallic": 0,
+      "roughness": 0.7833333333333333,
+      "tris": 798
+    },
+    {
+      "material": "humanEarLowerR",
+      "metallic": 0,
+      "roughness": 0.48333333333333334,
+      "tris": 698
+    },
+    {
+      "material": "humanEarLowerL",
+      "metallic": 0,
+      "roughness": 0.7833333333333333,
+      "tris": 798
+    },
+    {
+      "material": "humanEarLowerL",
+      "metallic": 0,
+      "roughness": 0.48333333333333334,
+      "tris": 698
+    },
+    {
+      "material": "face",
+      "metallic": 0,
+      "roughness": 0.6,
+      "tris": 16832
+    },
+    {
+      "material": "humanTongue",
+      "metallic": 0.31666666666666665,
+      "roughness": 0.88,
+      "tris": 1464
+    },
+    {
+      "material": "teethHumanLowerMiddle",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 6232
+    },
+    {
+      "material": "teethHumanUpperMiddle",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 6232
+    },
+    {
+      "material": "eyebrowL",
+      "metallic": 1,
+      "roughness": 0.64,
+      "tris": 3488
+    },
+    {
+      "material": "eyebrowR",
+      "metallic": 1,
+      "roughness": 0.64,
+      "tris": 3488
+    }
+  ],
+  "all_gates_pass": false
+}

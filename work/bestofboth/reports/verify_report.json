@@ -1,0 +1,1630 @@
+{
+  "tri_counts": {
+    "output": 130290,
+    "v2": 130290,
+    "v1": 130290,
+    "families": 137659
+  },
+  "gates": {
+    "tri_count_130290": {
+      "pass": true,
+      "detail": {
+        "output": 130290,
+        "v2": 130290,
+        "v1": 130290
+      }
+    },
+    "position_identity_vs_v2_v1": {
+      "pass": true,
+      "detail": {
+        "out_vs_v2_missing": 0,
+        "out_vs_v2_extra": 0,
+        "max_deviation": 0
+      }
+    },
+    "glb_validity": {
+      "pass": true,
+      "detail": {
+        "nan": 0,
+        "bad_index_prims": 0,
+        "degenerate_out": 0,
+        "degenerate_v2": 0,
+        "prims": 38,
+        "materials": 29,
+        "textures": 1
+      }
+    },
+    "criterion1_metal_zone_scalars": {
+      "pass": true,
+      "detail": {
+        "breast_plates_chest_gunmetal": {
+          "expected_tris": 706,
+          "found": 706,
+          "bad_scalars": 0,
+          "examples": []
+        },
+        "chest_black_understeel": {
+          "expected_tris": 1042,
+          "found": 1042,
+          "bad_scalars": 0,
+          "examples": []
+        },
+        "clasp_k24_rune_deepbronze": {
+          "expected_tris": 3210,
+          "found": 3210,
+          "bad_scalars": 0,
+          "examples": []
+        },
+        "sleeve_bars_k6_k7": {
+          "expected_tris": 5768,
+          "found": 5768,
+          "bad_scalars": 0,
+          "examples": []
+        },
+        "sleeve_bars_k2_k14_k15": {
+          "expected_tris": 1536,
+          "found": 1536,
+          "bad_scalars": 0,
+          "examples": []
+        },
+        "k0_gunmetal": {
+          "expected_tris": 1778,
+          "found": 1778,
+          "bad_scalars": 0,
+          "examples": []
+        }
+      }
+    },
+    "families_scalar_clones": {
+      "pass": true,
+      "detail": {
+        "mismatches": [],
+        "output_materials": [
+          " 1",
+          "Basic skin tone 1",
+          "Black Understeel (1)",
+          "Boot Leather 2",
+          "Charcoal Cashmere Tuned blue (102)",
+          "Charcoal Cashmere Tuned blue (120)",
+          "Charcoal Cashmere Tuned blue (126)",
+          "Charcoal Cashmere Tuned blue (140)",
+          "Deep 4",
+          "Deep Bronze",
+          "Expensive Black Leather",
+          "Gun Metal (139)",
+          "Gun Metal (36)",
+          "Lips",
+          "Nosferatu Cloak (135)",
+          "Nosferatu Cloak (148)",
+          "Nosferatu Cloak (149)",
+          "Red 5",
+          "Rune Trim",
+          "Tattoo",
+          "Tiny Tiefling Blue",
+          "dummy dark",
+          "eyes",
+          "paint_113",
+          "paint_131",
+          "paint_37",
+          "teeth",
+          "eyebrowL",
+          "eyebrowR"
+        ]
+      }
+    },
+    "criterion3_face_single_prim_16832": {
+      "pass": true,
+      "detail": [
+        {
+          "mat": "Lips",
+          "face_tris": 16832,
+          "prim_tris": 16832
+        }
+      ]
+    },
+    "criterion4_normal_deviation": {
+      "pass": true,
+      "detail": {
+        "corners": 390870,
+        "max_deg": 29.9979,
+        "pct_over_90": 0.0,
+        "pct_over_30": 0.0,
+        "excluded_head_max_deg": 0.0
+      }
+    },
+    "criterion5_perlocation_texel_fidelity": {
+      "pass": true,
+      "detail": {
+        "mean_prim_lum_pct": 10.07,
+        "max_prim_lum_pct": 45.52,
+        "per_prim": [
+          {
+            "material": "Gun Metal (36)",
+            "sampled": 120,
+            "out_lum": 71.11,
+            "nearest_fam_lum": 71.45,
+            "lum_pct_diff": 0.47,
+            "out_mean": [
+              78.4,
+              69.6,
+              64.6
+            ],
+            "fam_mean": [
+              78.8,
+              69.9,
+              64.7
+            ]
+          },
+          {
+            "material": "paint_37",
+            "sampled": 120,
+            "out_lum": 96.85,
+            "nearest_fam_lum": 94.1,
+            "lum_pct_diff": 2.92,
+            "out_mean": [
+              35.0,
+              113.0,
+              119.0
+            ],
+            "fam_mean": [
+              34.2,
+              109.7,
+              115.5
+            ]
+          },
+          {
+            "material": "Tiny Tiefling Blue",
+            "sampled": 120,
+            "out_lum": 190.34,
+            "nearest_fam_lum": 184.05,
+            "lum_pct_diff": 3.42,
+            "out_mean": [
+              169.0,
+              193.9,
+              217.6
+            ],
+            "fam_mean": [
+              163.5,
+              187.5,
+              210.5
+            ]
+          },
+          {
+            "material": "Rune Trim",
+            "sampled": 120,
+            "out_lum": 118.32,
+            "nearest_fam_lum": 117.06,
+            "lum_pct_diff": 1.07,
+            "out_mean": [
+              128.2,
+              117.0,
+              102.9
+            ],
+            "fam_mean": [
+              126.2,
+              115.8,
+              102.3
+            ]
+          },
+          {
+            "material": "dummy dark",
+            "sampled": 120,
+            "out_lum": 67.99,
+            "nearest_fam_lum": 69.98,
+            "lum_pct_diff": 2.84,
+            "out_mean": [
+              66.0,
+              68.5,
+              68.5
+            ],
+            "fam_mean": [
+              69.0,
+              70.4,
+              68.9
+            ]
+          },
+          {
+            "material": "Deep Bronze",
+            "sampled": 120,
+            "out_lum": 72.48,
+            "nearest_fam_lum": 72.03,
+            "lum_pct_diff": 0.62,
+            "out_mean": [
+              48.9,
+              78.5,
+              81.7
+            ],
+            "fam_mean": [
+              52.0,
+              77.2,
+              79.4
+            ]
+          },
+          {
+            "material": "Charcoal Cashmere Tuned blue (120)",
+            "sampled": 120,
+            "out_lum": 59.1,
+            "nearest_fam_lum": 59.82,
+            "lum_pct_diff": 1.21,
+            "out_mean": [
+              51.2,
+              61.3,
+              61.0
+            ],
+            "fam_mean": [
+              50.6,
+              62.3,
+              62.2
+            ]
+          },
+          {
+            "material": " 1",
+            "sampled": 120,
+            "out_lum": 63.29,
+            "nearest_fam_lum": 62.38,
+            "lum_pct_diff": 1.45,
+            "out_mean": [
+              55.8,
+              65.4,
+              64.6
+            ],
+            "fam_mean": [
+              56.1,
+              64.1,
+              63.3
+            ]
+          },
+          {
+            "material": "Nosferatu Cloak (149)",
+            "sampled": 120,
+            "out_lum": 62.8,
+            "nearest_fam_lum": 60.69,
+            "lum_pct_diff": 3.48,
+            "out_mean": [
+              66.2,
+              62.2,
+              58.3
+            ],
+            "fam_mean": [
+              64.5,
+              60.1,
+              55.0
+            ]
+          },
+          {
+            "material": "eyes",
+            "sampled": 120,
+            "out_lum": 113.28,
+            "nearest_fam_lum": 108.5,
+            "lum_pct_diff": 4.41,
+            "out_mean": [
+              144.5,
+              107.8,
+              76.1
+            ],
+            "fam_mean": [
+              141.5,
+              102.3,
+              72.7
+            ]
+          },
+          {
+            "material": "eyes",
+            "sampled": 120,
+            "out_lum": 114.0,
+            "nearest_fam_lum": 108.19,
+            "lum_pct_diff": 5.37,
+            "out_mean": [
+              145.7,
+              108.4,
+              76.2
+            ],
+            "fam_mean": [
+              142.4,
+              101.7,
+              72.1
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 17.97,
+            "nearest_fam_lum": 32.99,
+            "lum_pct_diff": 45.52,
+            "out_mean": [
+              25.1,
+              16.3,
+              13.8
+            ],
+            "fam_mean": [
+              40.1,
+              31.9,
+              22.6
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 18.04,
+            "nearest_fam_lum": 27.68,
+            "lum_pct_diff": 34.82,
+            "out_mean": [
+              25.1,
+              16.4,
+              13.8
+            ],
+            "fam_mean": [
+              35.9,
+              26.0,
+              20.0
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 18.95,
+            "nearest_fam_lum": 22.33,
+            "lum_pct_diff": 15.13,
+            "out_mean": [
+              26.4,
+              17.2,
+              14.1
+            ],
+            "fam_mean": [
+              30.4,
+              20.5,
+              16.7
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 18.95,
+            "nearest_fam_lum": 28.16,
+            "lum_pct_diff": 32.7,
+            "out_mean": [
+              26.4,
+              17.2,
+              14.1
+            ],
+            "fam_mean": [
+              36.4,
+              26.6,
+              19.5
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 18.94,
+            "nearest_fam_lum": 24.7,
+            "lum_pct_diff": 23.32,
+            "out_mean": [
+              26.4,
+              17.2,
+              14.1
+            ],
+            "fam_mean": [
+              32.7,
+              23.0,
+              18.4
+            ]
+          },
+          {
+            "material": "paint_113",
+            "sampled": 120,
+            "out_lum": 18.94,
+            "nearest_fam_lum": 21.56,
+            "lum_pct_diff": 12.14,
+            "out_mean": [
+              26.4,
+              17.2,
+              14.1
+            ],
+            "fam_mean": [
+              29.6,
+              19.7,
+              15.9
+            ]
+          },
+          {
+            "material": "paint_131",
+            "sampled": 120,
+            "out_lum": 152.3,
+            "nearest_fam_lum": 136.73,
+            "lum_pct_diff": 11.39,
+            "out_mean": [
+              150.2,
+              159.0,
+              92.0
+            ],
+            "fam_mean": [
+              137.8,
+              141.8,
+              82.8
+            ]
+          },
+          {
+            "material": "Charcoal Cashmere Tuned blue (140)",
+            "sampled": 120,
+            "out_lum": 40.98,
+            "nearest_fam_lum": 43.06,
+            "lum_pct_diff": 4.83,
+            "out_mean": [
+              39.6,
+              41.3,
+              42.0
+            ],
+            "fam_mean": [
+              42.5,
+              43.2,
+              42.9
+            ]
+          },
+          {
+            "material": "Black Understeel (1)",
+            "sampled": 120,
+            "out_lum": 63.52,
+            "nearest_fam_lum": 65.17,
+            "lum_pct_diff": 2.54,
+            "out_mean": [
+              64.2,
+              63.4,
+              63.1
+            ],
+            "fam_mean": [
+              66.5,
+              65.0,
+              63.3
+            ]
+          },
+          {
+            "material": "Charcoal Cashmere Tuned blue (102)",
+            "sampled": 120,
+            "out_lum": 24.8,
+            "nearest_fam_lum": 24.35,
+            "lum_pct_diff": 1.88,
+            "out_mean": [
+              21.2,
+              25.8,
+              25.7
+            ],
+            "fam_mean": [
+              21.0,
+              25.2,
+              25.3
+            ]
+          },
+          {
+            "material": "Charcoal Cashmere Tuned blue (126)",
+            "sampled": 120,
+            "out_lum": 30.59,
+            "nearest_fam_lum": 29.46,
+            "lum_pct_diff": 3.83,
+            "out_mean": [
+              31.6,
+              30.5,
+              28.8
+            ],
+            "fam_mean": [
+              30.1,
+              29.4,
+              28.2
+            ]
+          },
+          {
+            "material": "Boot Leather 2",
+            "sampled": 120,
+            "out_lum": 10.41,
+            "nearest_fam_lum": 12.35,
+            "lum_pct_diff": 9.68,
+            "out_mean": [
+              16.9,
+              9.3,
+              2.5
+            ],
+            "fam_mean": [
+              18.3,
+              11.3,
+              5.1
+            ]
+          },
+          {
+            "material": "Tattoo",
+            "sampled": 120,
+            "out_lum": 56.06,
+            "nearest_fam_lum": 50.5,
+            "lum_pct_diff": 11.0,
+            "out_mean": [
+              53.8,
+              56.7,
+              56.6
+            ],
+            "fam_mean": [
+              49.1,
+              50.9,
+              50.4
+            ]
+          },
+          {
+            "material": "Basic skin tone 1",
+            "sampled": 120,
+            "out_lum": 165.38,
+            "nearest_fam_lum": 160.35,
+            "lum_pct_diff": 3.14,
+            "out_mean": [
+              218.1,
+              155.5,
+              107.8
+            ],
+            "fam_mean": [
+              209.7,
+              151.3,
+              104.5
+            ]
+          },
+          {
+            "material": "Deep 4",
+            "sampled": 120,
+            "out_lum": 161.86,
+            "nearest_fam_lum": 160.94,
+            "lum_pct_diff": 0.57,
+            "out_mean": [
+              216.3,
+              151.5,
+              104.2
+            ],
+            "fam_mean": [
+              214.6,
+              150.8,
+              103.2
+            ]
+          },
+          {
+            "material": "Basic skin tone 1",
+            "sampled": 120,
+            "out_lum": 165.45,
+            "nearest_fam_lum": 158.13,
+            "lum_pct_diff": 4.63,
+            "out_mean": [
+              218.2,
+              155.6,
+              107.9
+            ],
+            "fam_mean": [
+              206.7,
+              149.2,
+              103.2
+            ]
+          },
+          {
+            "material": "Deep 4",
+            "sampled": 120,
+            "out_lum": 162.29,
+            "nearest_fam_lum": 161.91,
+            "lum_pct_diff": 0.24,
+            "out_mean": [
+              216.4,
+              152.0,
+              104.7
+            ],
+            "fam_mean": [
+              214.3,
+              152.2,
+              104.3
+            ]
+          },
+          {
+            "material": "Gun Metal (139)",
+            "sampled": 120,
+            "out_lum": 30.31,
+            "nearest_fam_lum": 24.41,
+            "lum_pct_diff": 24.16,
+            "out_mean": [
+              32.4,
+              29.9,
+              28.4
+            ],
+            "fam_mean": [
+              25.6,
+              24.2,
+              23.0
+            ]
+          },
+          {
+            "material": "Lips",
+            "sampled": 120,
+            "out_lum": 138.89,
+            "nearest_fam_lum": 134.96,
+            "lum_pct_diff": 2.91,
+            "out_mean": [
+              193.4,
+              127.1,
+              95.2
+            ],
+            "fam_mean": [
+              183.7,
+              124.6,
+              93.8
+            ]
+          },
+          {
+            "material": "Red 5",
+            "sampled": 120,
+            "out_lum": 60.14,
+            "nearest_fam_lum": 65.97,
+            "lum_pct_diff": 8.83,
+            "out_mean": [
+              77.5,
+              56.2,
+              47.8
+            ],
+            "fam_mean": [
+              87.8,
+              60.8,
+              52.8
+            ]
+          },
+          {
+            "material": "teeth",
+            "sampled": 120,
+            "out_lum": 142.54,
+            "nearest_fam_lum": 121.48,
+            "lum_pct_diff": 17.33,
+            "out_mean": [
+              176.7,
+              134.2,
+              124.7
+            ],
+            "fam_mean": [
+              163.5,
+              111.2,
+              99.7
+            ]
+          },
+          {
+            "material": "teeth",
+            "sampled": 120,
+            "out_lum": 103.31,
+            "nearest_fam_lum": 105.9,
+            "lum_pct_diff": 2.45,
+            "out_mean": [
+              122.2,
+              100.7,
+              74.0
+            ],
+            "fam_mean": [
+              130.2,
+              101.3,
+              80.1
+            ]
+          },
+          {
+            "material": "Nosferatu Cloak (135)",
+            "sampled": 120,
+            "out_lum": 31.58,
+            "nearest_fam_lum": 30.96,
+            "lum_pct_diff": 2.01,
+            "out_mean": [
+              30.8,
+              31.5,
+              34.6
+            ],
+            "fam_mean": [
+              30.4,
+              30.9,
+              33.5
+            ]
+          },
+          {
+            "material": "Nosferatu Cloak (148)",
+            "sampled": 120,
+            "out_lum": 16.54,
+            "nearest_fam_lum": 18.35,
+            "lum_pct_diff": 9.05,
+            "out_mean": [
+              15.4,
+              16.9,
+              16.9
+            ],
+            "fam_mean": [
+              17.0,
+              18.7,
+              18.7
+            ]
+          },
+          {
+            "material": "Expensive Black Leather",
+            "sampled": 120,
+            "out_lum": 50.1,
+            "nearest_fam_lum": 43.79,
+            "lum_pct_diff": 14.42,
+            "out_mean": [
+              50.1,
+              50.1,
+              50.1
+            ],
+            "fam_mean": [
+              43.5,
+              43.9,
+              43.9
+            ]
+          },
+          {
+            "material": "eyebrowL",
+            "sampled": 120,
+            "out_lum": 61.57,
+            "nearest_fam_lum": 89.18,
+            "lum_pct_diff": 30.96,
+            "out_mean": [
+              80.6,
+              57.9,
+              42.1
+            ],
+            "fam_mean": [
+              112.8,
+              84.7,
+              63.6
+            ]
+          },
+          {
+            "material": "eyebrowR",
+            "sampled": 120,
+            "out_lum": 61.57,
+            "nearest_fam_lum": 83.18,
+            "lum_pct_diff": 25.98,
+            "out_mean": [
+              80.6,
+              57.9,
+              42.0
+            ],
+            "fam_mean": [
+              105.8,
+              78.9,
+              58.9
+            ]
+          }
+        ]
+      }
+    },
+    "criterion5b_atlas_pixel_identical_families": {
+      "pass": true,
+      "detail": {
+        "eyebrowL": {
+          "v2_mean": [
+            80.6,
+            57.89,
+            42.06
+          ],
+          "max_pct_vs_v2": 0.0
+        },
+        "eyebrowR": {
+          "v2_mean": [
+            80.6,
+            57.89,
+            42.06
+          ],
+          "max_pct_vs_v2": 0.0
+        }
+      }
+    },
+    "criterion6_watertight_spread": {
+      "pass": true,
+      "detail": {
+        "exact_position_groups": 65367,
+        "max_spread_within_exact_group": 0,
+        "distinct_near_duplicate_pairs_lt_0.002": 1735465,
+        "note": "tri-set identical to v2 so no new boundary loops"
+      }
+    }
+  },
+  "texel_means_info": {
+    "note": "per-paint means vs families base aggregate; grouping differs for overlapping shells (see per-location gate)",
+    "fails_over_15pct_variant_vs_base": [
+      [
+        "Charcoal Cashmere Tuned blue (120)",
+        25.01
+      ],
+      [
+        "Nosferatu Cloak (149)",
+        161.04
+      ],
+      [
+        "eyes",
+        68.14
+      ],
+      [
+        "Charcoal Cashmere Tuned blue (140)",
+        18.52
+      ],
+      [
+        "Black Understeel (1)",
+        21.28
+      ],
+      [
+        "Charcoal Cashmere Tuned blue (102)",
+        50.0
+      ],
+      [
+        "Charcoal Cashmere Tuned blue (126)",
+        41.72
+      ],
+      [
+        "Boot Leather 2",
+        30.28
+      ],
+      [
+        "Tattoo",
+        20.49
+      ],
+      [
+        "Deep 4",
+        31.06
+      ],
+      [
+        "Gun Metal (139)",
+        54.75
+      ],
+      [
+        "Lips",
+        15.71
+      ],
+      [
+        "Nosferatu Cloak (135)",
+        20.95
+      ],
+      [
+        "Nosferatu Cloak (148)",
+        39.47
+      ],
+      [
+        "Expensive Black Leather",
+        59.82
+      ]
+    ],
+    "per_paint": {
+      "Gun Metal (36)": {
+        "out_mean": [
+          79.65,
+          70.46,
+          64.76
+        ],
+        "families_base_mean": [
+          70.42,
+          63.2,
+          59.59
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          13.11,
+          11.49,
+          8.67
+        ],
+        "max_pct": 13.11
+      },
+      "paint_37": {
+        "out_mean": [
+          35.0,
+          113.0,
+          119.0
+        ],
+        "families_base_mean": [
+          35.0,
+          113.0,
+          119.0
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_pct": 0.0
+      },
+      "Tiny Tiefling Blue": {
+        "out_mean": [
+          169.0,
+          194.0,
+          217.55
+        ],
+        "families_base_mean": [
+          163.65,
+          188.43,
+          210.77
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          3.27,
+          2.96,
+          3.22
+        ],
+        "max_pct": 3.27
+      },
+      "Rune Trim": {
+        "out_mean": [
+          128.53,
+          117.05,
+          103.04
+        ],
+        "families_base_mean": [
+          113.34,
+          102.97,
+          90.3
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          13.4,
+          13.68,
+          14.11
+        ],
+        "max_pct": 14.11
+      },
+      "dummy dark": {
+        "out_mean": [
+          65.46,
+          68.95,
+          69.05
+        ],
+        "families_base_mean": [
+          57.78,
+          62.89,
+          64.73
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          13.28,
+          9.65,
+          6.68
+        ],
+        "max_pct": 13.28
+      },
+      "Deep Bronze": {
+        "out_mean": [
+          48.55,
+          78.19,
+          81.55
+        ],
+        "families_base_mean": [
+          43.72,
+          71.26,
+          76.01
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          11.05,
+          9.72,
+          7.28
+        ],
+        "max_pct": 11.05
+      },
+      "Charcoal Cashmere Tuned blue (120)": {
+        "out_mean": [
+          51.65,
+          61.69,
+          61.51
+        ],
+        "families_base_mean": [
+          41.31,
+          50.55,
+          49.89
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          25.01,
+          22.04,
+          23.29
+        ],
+        "max_pct": 25.01
+      },
+      " 1": {
+        "out_mean": [
+          55.82,
+          65.43,
+          64.66
+        ],
+        "families_base_mean": [
+          60.49,
+          60.15,
+          60.06
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          7.71,
+          8.78,
+          7.66
+        ],
+        "max_pct": 8.78
+      },
+      "Nosferatu Cloak (149)": {
+        "out_mean": [
+          65.27,
+          61.26,
+          57.49
+        ],
+        "families_base_mean": [
+          25.0,
+          24.34,
+          27.47
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          161.04,
+          151.67,
+          109.31
+        ],
+        "max_pct": 161.04
+      },
+      "eyes": {
+        "out_mean": [
+          146.32,
+          109.36,
+          77.23
+        ],
+        "families_base_mean": [
+          89.66,
+          65.04,
+          46.95
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          63.2,
+          68.14,
+          64.49
+        ],
+        "max_pct": 68.14
+      },
+      "paint_113": {
+        "out_mean": [
+          25.34,
+          16.5,
+          13.84
+        ],
+        "families_base_mean": [
+          25.34,
+          16.51,
+          13.84
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          0.0,
+          0.02,
+          0.03
+        ],
+        "max_pct": 0.03
+      },
+      "paint_131": {
+        "out_mean": [
+          148.35,
+          157.69,
+          90.23
+        ],
+        "families_base_mean": [
+          148.35,
+          157.7,
+          90.24
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          0.0,
+          0.0,
+          0.01
+        ],
+        "max_pct": 0.01
+      },
+      "Charcoal Cashmere Tuned blue (140)": {
+        "out_mean": [
+          39.54,
+          41.18,
+          41.95
+        ],
+        "families_base_mean": [
+          41.31,
+          50.55,
+          49.89
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          4.29,
+          18.52,
+          15.9
+        ],
+        "max_pct": 18.52
+      },
+      "Black Understeel (1)": {
+        "out_mean": [
+          60.35,
+          59.1,
+          58.74
+        ],
+        "families_base_mean": [
+          74.63,
+          74.69,
+          74.61
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          19.13,
+          20.87,
+          21.28
+        ],
+        "max_pct": 21.28
+      },
+      "Charcoal Cashmere Tuned blue (102)": {
+        "out_mean": [
+          20.66,
+          25.5,
+          25.5
+        ],
+        "families_base_mean": [
+          41.31,
+          50.55,
+          49.89
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          50.0,
+          49.55,
+          48.89
+        ],
+        "max_pct": 50.0
+      },
+      "Charcoal Cashmere Tuned blue (126)": {
+        "out_mean": [
+          31.7,
+          30.8,
+          29.08
+        ],
+        "families_base_mean": [
+          41.31,
+          50.55,
+          49.89
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          23.28,
+          39.06,
+          41.72
+        ],
+        "max_pct": 41.72
+      },
+      "Boot Leather 2": {
+        "out_mean": [
+          17.51,
+          9.81,
+          2.88
+        ],
+        "families_base_mean": [
+          17.7,
+          10.52,
+          4.13
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          1.05,
+          6.77,
+          30.28
+        ],
+        "max_pct": 30.28
+      },
+      "Tattoo": {
+        "out_mean": [
+          53.95,
+          56.73,
+          56.61
+        ],
+        "families_base_mean": [
+          46.58,
+          47.08,
+          47.04
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          15.81,
+          20.49,
+          20.36
+        ],
+        "max_pct": 20.49
+      },
+      "Basic skin tone 1": {
+        "out_mean": [
+          217.91,
+          155.34,
+          107.63
+        ],
+        "families_base_mean": [
+          222.21,
+          166.64,
+          120.95
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          1.94,
+          6.78,
+          11.01
+        ],
+        "max_pct": 11.01
+      },
+      "Deep 4": {
+        "out_mean": [
+          216.46,
+          151.95,
+          104.57
+        ],
+        "families_base_mean": [
+          194.91,
+          124.95,
+          79.79
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          11.06,
+          21.61,
+          31.06
+        ],
+        "max_pct": 31.06
+      },
+      "Gun Metal (139)": {
+        "out_mean": [
+          31.87,
+          29.37,
+          28.0
+        ],
+        "families_base_mean": [
+          70.42,
+          63.2,
+          59.59
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          54.75,
+          53.53,
+          53.02
+        ],
+        "max_pct": 54.75
+      },
+      "Lips": {
+        "out_mean": [
+          194.07,
+          128.35,
+          96.62
+        ],
+        "families_base_mean": [
+          214.42,
+          143.55,
+          114.63
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          9.49,
+          10.59,
+          15.71
+        ],
+        "max_pct": 15.71
+      },
+      "Red 5": {
+        "out_mean": [
+          78.53,
+          57.29,
+          48.63
+        ],
+        "families_base_mean": [
+          79.36,
+          58.14,
+          49.33
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          1.05,
+          1.46,
+          1.42
+        ],
+        "max_pct": 1.46
+      },
+      "teeth": {
+        "out_mean": [
+          150.05,
+          114.78,
+          96.33
+        ],
+        "families_base_mean": [
+          150.02,
+          114.78,
+          96.32
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          0.02,
+          0.0,
+          0.0
+        ],
+        "max_pct": 0.02
+      },
+      "Nosferatu Cloak (135)": {
+        "out_mean": [
+          28.64,
+          29.44,
+          32.73
+        ],
+        "families_base_mean": [
+          25.0,
+          24.34,
+          27.47
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          14.54,
+          20.95,
+          19.17
+        ],
+        "max_pct": 20.95
+      },
+      "Nosferatu Cloak (148)": {
+        "out_mean": [
+          15.25,
+          16.62,
+          16.62
+        ],
+        "families_base_mean": [
+          25.0,
+          24.34,
+          27.47
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          39.02,
+          31.7,
+          39.47
+        ],
+        "max_pct": 39.47
+      },
+      "Expensive Black Leather": {
+        "out_mean": [
+          50.37,
+          50.37,
+          50.37
+        ],
+        "families_base_mean": [
+          31.73,
+          31.52,
+          31.57
+        ],
+        "pct_diff_per_channel_vs_families_base": [
+          58.73,
+          59.82,
+          59.53
+        ],
+        "max_pct": 59.82
+      },
+      "eyebrowL": {
+        "out_mean": [
+          80.6,
+          57.89,
+          42.06
+        ]
+      },
+      "eyebrowR": {
+        "out_mean": [
+          80.6,
+          57.89,
+          42.06
+        ]
+      }
+    }
+  },
+  "atlas": {
+    "output_pixels_equal_families": true,
+    "out_size": [
+      4096,
+      2048
+    ],
+    "fam_size": [
+      4096,
+      2048
+    ]
+  },
+  "output_prims": [
+    {
+      "material": "Gun Metal (36)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 2479
+    },
+    {
+      "material": "paint_37",
+      "metallic": 0.3,
+      "roughness": 0.1,
+      "tris": 152
+    },
+    {
+      "material": "Tiny Tiefling Blue",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 1536
+    },
+    {
+      "material": "Rune Trim",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 7868
+    },
+    {
+      "material": "dummy dark",
+      "metallic": 1,
+      "roughness": 0.87,
+      "tris": 529
+    },
+    {
+      "material": "Deep Bronze",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 6225
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (120)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 9077
+    },
+    {
+      "material": " 1",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 3551
+    },
+    {
+      "material": "Nosferatu Cloak (149)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 19113
+    },
+    {
+      "material": "eyes",
+      "metallic": 0,
+      "roughness": 0.25,
+      "tris": 560
+    },
+    {
+      "material": "eyes",
+      "metallic": 0,
+      "roughness": 0.25,
+      "tris": 560
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 6364
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 3736
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "paint_113",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 418
+    },
+    {
+      "material": "paint_131",
+      "metallic": 0,
+      "roughness": 0.5,
+      "tris": 2232
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (140)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 266
+    },
+    {
+      "material": "Black Understeel (1)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 2724
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (102)",
+      "metallic": 0,
+      "roughness": 0.33,
+      "tris": 2149
+    },
+    {
+      "material": "Charcoal Cashmere Tuned blue (126)",
+      "metallic": 1,
+      "roughness": 0.33,
+      "tris": 1471
+    },
+    {
+      "material": "Boot Leather 2",
+      "metallic": 0,
+      "roughness": 1,
+      "tris": 3927
+    },
+    {
+      "material": "Tattoo",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 405
+    },
+    {
+      "material": "Basic skin tone 1",
+      "metallic": 0,
+      "roughness": 0.7833333333333333,
+      "tris": 798
+    },
+    {
+      "material": "Deep 4",
+      "metallic": 0,
+      "roughness": 0.48333333333333334,
+      "tris": 698
+    },
+    {
+      "material": "Basic skin tone 1",
+      "metallic": 0,
+      "roughness": 0.7833333333333333,
+      "tris": 798
+    },
+    {
+      "material": "Deep 4",
+      "metallic": 0,
+      "roughness": 0.48333333333333334,
+      "tris": 698
+    },
+    {
+      "material": "Gun Metal (139)",
+      "metallic": 1,
+      "roughness": 0.25,
+      "tris": 7918
+    },
+    {
+      "material": "Lips",
+      "metallic": 0,
+      "roughness": 0.6,
+      "tris": 16832
+    },
+    {
+      "material": "Red 5",
+      "metallic": 0.31666666666666665,
+      "roughness": 0.88,
+      "tris": 1464
+    },
+    {
+      "material": "teeth",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 6232
+    },
+    {
+      "material": "teeth",
+      "metallic": 0,
+      "roughness": 0.3,
+      "tris": 6232
+    },
+    {
+      "material": "Nosferatu Cloak (135)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 3959
+    },
+    {
+      "material": "Nosferatu Cloak (148)",
+      "metallic": 0.5333333333333333,
+      "roughness": 1,
+      "tris": 518
+    },
+    {
+      "material": "Expensive Black Leather",
+      "metallic": 0.3,
+      "roughness": 0.5,
+      "tris": 571
+    },
+    {
+      "material": "eyebrowL",
+      "metallic": 1,
+      "roughness": 0.64,
+      "tris": 3488
+    },
+    {
+      "material": "eyebrowR",
+      "metallic": 1,
+      "roughness": 0.64,
+      "tris": 3488
+    }
+  ],
+  "all_gates_pass": true
+}

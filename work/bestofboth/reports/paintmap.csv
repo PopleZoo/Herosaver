@@ -1,0 +1,267 @@
+src_prim,mesh,v2_paint,assigned_families_prim,assigned_name,tris_smooth,tris_raw_same
+0,k_0,Gun Metal,7,Charcoal Cashmere Tuned blue (102),2,7
+0,k_0,Gun Metal,16,Gun Metal (36),1775,1763
+0,k_0,Gun Metal,21,Nosferatu Cloak (149),1,5
+1,k_0,paint_37,7,Charcoal Cashmere Tuned blue (102),1,4
+1,k_0,paint_37,16,Gun Metal (36),14,11
+1,k_0,paint_37,20,Nosferatu Cloak (148),1,1
+2,k_2,Tiny Tiefling Blue,26,Tiny Tiefling Blue,512,511
+3,k_14,Tiny Tiefling Blue,26,Tiny Tiefling Blue,512,512
+4,k_15,Tiny Tiefling Blue,21,Nosferatu Cloak (149),3,14
+4,k_15,Tiny Tiefling Blue,26,Tiny Tiefling Blue,450,453
+4,k_15,Tiny Tiefling Blue,32,plastic,59,45
+5,k_24,Rune Trim,0, 1,2,8
+5,k_24,Rune Trim,6,Boot Leather 2,5,23
+5,k_24,Rune Trim,7,Charcoal Cashmere Tuned blue (102),1,12
+5,k_24,Rune Trim,8,Charcoal Cashmere Tuned blue (120),152,179
+5,k_24,Rune Trim,10,Charcoal Cashmere Tuned blue (140),3,16
+5,k_24,Rune Trim,12,Deep Bronze,65,91
+5,k_24,Rune Trim,15,Gun Metal (139),2,22
+5,k_24,Rune Trim,19,Nosferatu Cloak (135),5,15
+5,k_24,Rune Trim,21,Nosferatu Cloak (149),2,2
+5,k_24,Rune Trim,24,Rune Trim,2251,2117
+5,k_24,Rune Trim,27,dummy dark,18,21
+5,k_24,Rune Trim,32,plastic,2,2
+6,k_24,dummy dark,6,Boot Leather 2,2,6
+6,k_24,dummy dark,7,Charcoal Cashmere Tuned blue (102),8,9
+6,k_24,dummy dark,8,Charcoal Cashmere Tuned blue (120),235,241
+6,k_24,dummy dark,12,Deep Bronze,25,22
+6,k_24,dummy dark,15,Gun Metal (139),4,6
+6,k_24,dummy dark,21,Nosferatu Cloak (149),1,3
+6,k_24,dummy dark,24,Rune Trim,174,158
+6,k_24,dummy dark,27,dummy dark,78,80
+6,k_24,dummy dark,32,plastic,2,3
+7,k_24,Deep Bronze,7,Charcoal Cashmere Tuned blue (102),4,4
+7,k_24,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),292,308
+7,k_24,Deep Bronze,12,Deep Bronze,300,266
+7,k_24,Deep Bronze,21,Nosferatu Cloak (149),1,1
+7,k_24,Deep Bronze,24,Rune Trim,92,92
+7,k_24,Deep Bronze,32,plastic,13,13
+8,k_24,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),52,50
+8,k_24,Charcoal Cashmere Tuned blue,12,Deep Bronze,8,7
+8,k_24,Charcoal Cashmere Tuned blue,24,Rune Trim,28,34
+8,k_24,Charcoal Cashmere Tuned blue,27,dummy dark,19,14
+9,k_27,Charcoal Cashmere Tuned blue,0, 1,183,183
+9,k_27,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),273,235
+9,k_27,Charcoal Cashmere Tuned blue,12,Deep Bronze,274,274
+9,k_27,Charcoal Cashmere Tuned blue,21,Nosferatu Cloak (149),4,7
+9,k_27,Charcoal Cashmere Tuned blue,24,Rune Trim,1,7
+9,k_27,Charcoal Cashmere Tuned blue,27,dummy dark,25,53
+10,k_25,Deep Bronze,0, 1,12,12
+10,k_25,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),424,477
+10,k_25,Deep Bronze,12,Deep Bronze,519,466
+11,k_25, 1,0, 1,276,275
+11,k_25, 1,8,Charcoal Cashmere Tuned blue (120),1483,1490
+11,k_25, 1,12,Deep Bronze,151,145
+12,k_25,Charcoal Cashmere Tuned blue,0, 1,88,74
+12,k_25,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),600,623
+12,k_25,Charcoal Cashmere Tuned blue,12,Deep Bronze,293,284
+13,k_28,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),354,345
+13,k_28,Deep Bronze,12,Deep Bronze,412,421
+14,k_28,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),1860,1769
+14,k_28,Charcoal Cashmere Tuned blue,12,Deep Bronze,1055,1146
+15,k_28,Nosferatu Cloak,8,Charcoal Cashmere Tuned blue (120),4,4
+15,k_28,Nosferatu Cloak,12,Deep Bronze,161,161
+16,eyeR,eyes,,V2-EXCLUDED,560,
+17,eyeL,eyes,,V2-EXCLUDED,560,
+18,k_16,paint_113,,V2-EXCLUDED,6364,
+19,k_17,paint_113,,V2-EXCLUDED,3736,
+20,k_18,paint_113,,V2-EXCLUDED,418,
+21,k_19,paint_113,,V2-EXCLUDED,418,
+22,k_21,paint_113,,V2-EXCLUDED,418,
+23,k_23,paint_113,,V2-EXCLUDED,418,
+24,k_20,paint_131,,V2-EXCLUDED,2232,
+25,k_13,Deep Bronze,2,Basic skin tone 1,18,18
+25,k_13,Deep Bronze,3,Black Understeel (1),23,64
+25,k_13,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),56,78
+25,k_13,Deep Bronze,10,Charcoal Cashmere Tuned blue (140),28,65
+25,k_13,Deep Bronze,12,Deep Bronze,1028,928
+26,k_13,Charcoal Cashmere Tuned blue,2,Basic skin tone 1,56,85
+26,k_13,Charcoal Cashmere Tuned blue,3,Black Understeel (1),8,31
+26,k_13,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),635,581
+26,k_13,Charcoal Cashmere Tuned blue,10,Charcoal Cashmere Tuned blue (140),1,1
+26,k_13,Charcoal Cashmere Tuned blue,12,Deep Bronze,26,28
+26,k_13,Charcoal Cashmere Tuned blue,25,Tattoo,45,45
+26,k_13,Charcoal Cashmere Tuned blue,26,Tiny Tiefling Blue,70,70
+27,k_26, 1,0, 1,1037,915
+27,k_26, 1,2,Basic skin tone 1,4,5
+27,k_26, 1,3,Black Understeel (1),53,120
+27,k_26, 1,8,Charcoal Cashmere Tuned blue (120),41,80
+27,k_26, 1,12,Deep Bronze,16,31
+28,k_26,Deep Bronze,0, 1,2,2
+28,k_26,Deep Bronze,2,Basic skin tone 1,5,7
+28,k_26,Deep Bronze,3,Black Understeel (1),1,1
+28,k_26,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),30,28
+28,k_26,Deep Bronze,12,Deep Bronze,1,1
+29,k_26,Charcoal Cashmere Tuned blue,0, 1,77,104
+29,k_26,Charcoal Cashmere Tuned blue,2,Basic skin tone 1,36,84
+29,k_26,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),658,583
+29,k_26,Charcoal Cashmere Tuned blue,12,Deep Bronze,33,33
+30,k_12,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,690,
+31,k_22, 1,,V2-EXCLUDED,490,
+32,k_22,Deep Bronze,,V2-EXCLUDED,72,
+33,k_22,Black Understeel,,V2-EXCLUDED,71,
+34,k_22,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,57,
+35,k_30,Black Understeel,,V2-EXCLUDED,512,
+36,k_30,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,178,
+37,k_31,Black Understeel,,V2-EXCLUDED,504,
+38,k_31,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,186,
+39,k_11,Black Understeel,,V2-EXCLUDED,463,
+40,k_11,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,243,
+41,k_11,Deep Bronze,,V2-EXCLUDED,18,
+42,k_29,Deep Bronze,,V2-EXCLUDED,159,
+43,k_29,Charcoal Cashmere Tuned blue,,V2-EXCLUDED,731,
+44,k_29,Black Understeel,,V2-EXCLUDED,132,
+45,k_3,Rune Trim,7,Charcoal Cashmere Tuned blue (102),2,19
+45,k_3,Rune Trim,12,Deep Bronze,8,14
+45,k_3,Rune Trim,16,Gun Metal (36),28,34
+45,k_3,Rune Trim,24,Rune Trim,863,833
+46,k_3,Gun Metal,16,Gun Metal (36),52,60
+46,k_3,Gun Metal,24,Rune Trim,517,493
+47,k_3,Charcoal Cashmere Tuned blue,24,Rune Trim,18,18
+48,k_4,Charcoal Cashmere Tuned blue,7,Charcoal Cashmere Tuned blue (102),89,103
+48,k_4,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),307,283
+49,k_4,Deep Bronze,7,Charcoal Cashmere Tuned blue (102),44,43
+49,k_4,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),20,20
+50,k_4,Gun Metal,7,Charcoal Cashmere Tuned blue (102),34,15
+51,k_5,Charcoal Cashmere Tuned blue,7,Charcoal Cashmere Tuned blue (102),85,94
+51,k_5,Charcoal Cashmere Tuned blue,8,Charcoal Cashmere Tuned blue (120),311,291
+52,k_5,Deep Bronze,7,Charcoal Cashmere Tuned blue (102),43,44
+52,k_5,Deep Bronze,8,Charcoal Cashmere Tuned blue (120),21,20
+53,k_5,Gun Metal,7,Charcoal Cashmere Tuned blue (102),34,15
+54,k_6,Deep Bronze,7,Charcoal Cashmere Tuned blue (102),9,37
+54,k_6,Deep Bronze,12,Deep Bronze,725,671
+54,k_6,Deep Bronze,24,Rune Trim,89,97
+54,k_6,Deep Bronze,32,plastic,18,22
+55,k_6,Rune Trim,7,Charcoal Cashmere Tuned blue (102),10,46
+55,k_6,Rune Trim,12,Deep Bronze,122,90
+55,k_6,Rune Trim,15,Gun Metal (139),5,38
+55,k_6,Rune Trim,24,Rune Trim,1897,1851
+55,k_6,Rune Trim,32,plastic,9,11
+56,k_7,Deep Bronze,7,Charcoal Cashmere Tuned blue (102),6,16
+56,k_7,Deep Bronze,12,Deep Bronze,744,724
+56,k_7,Deep Bronze,15,Gun Metal (139),1,14
+56,k_7,Deep Bronze,24,Rune Trim,79,67
+56,k_7,Deep Bronze,32,plastic,11,20
+57,k_7,Rune Trim,7,Charcoal Cashmere Tuned blue (102),3,28
+57,k_7,Rune Trim,12,Deep Bronze,104,63
+57,k_7,Rune Trim,15,Gun Metal (139),6,26
+57,k_7,Rune Trim,24,Rune Trim,1917,1905
+57,k_7,Rune Trim,32,plastic,13,21
+58,k_10,Deep Bronze,12,Deep Bronze,547,537
+58,k_10,Deep Bronze,24,Rune Trim,4,4
+59,k_10,Rune Trim,12,Deep Bronze,2,2
+59,k_10,Rune Trim,24,Rune Trim,371,371
+60,k_10,paint_37,31,paint_37,136,136
+61,k_1,Charcoal Cashmere Tuned blue,6,Boot Leather 2,797,715
+61,k_1,Charcoal Cashmere Tuned blue,7,Charcoal Cashmere Tuned blue (102),38,77
+61,k_1,Charcoal Cashmere Tuned blue,9,Charcoal Cashmere Tuned blue (126),645,608
+61,k_1,Charcoal Cashmere Tuned blue,10,Charcoal Cashmere Tuned blue (140),1,1
+61,k_1,Charcoal Cashmere Tuned blue,12,Deep Bronze,6,4
+61,k_1,Charcoal Cashmere Tuned blue,19,Nosferatu Cloak (135),8,21
+61,k_1,Charcoal Cashmere Tuned blue,24,Rune Trim,5,9
+61,k_1,Charcoal Cashmere Tuned blue,25,Tattoo,29,92
+61,k_1,Charcoal Cashmere Tuned blue,32,plastic,5,6
+62,k_1,Boot Leather 2,6,Boot Leather 2,3847,3673
+62,k_1,Boot Leather 2,7,Charcoal Cashmere Tuned blue (102),24,98
+62,k_1,Boot Leather 2,9,Charcoal Cashmere Tuned blue (126),21,26
+62,k_1,Boot Leather 2,12,Deep Bronze,1,2
+62,k_1,Boot Leather 2,15,Gun Metal (139),6,23
+62,k_1,Boot Leather 2,16,Gun Metal (36),1,17
+62,k_1,Boot Leather 2,19,Nosferatu Cloak (135),10,29
+62,k_1,Boot Leather 2,24,Rune Trim,7,36
+62,k_1,Boot Leather 2,25,Tattoo,1,4
+62,k_1,Boot Leather 2,32,plastic,9,12
+63,k_1,Tattoo,6,Boot Leather 2,149,51
+63,k_1,Tattoo,7,Charcoal Cashmere Tuned blue (102),1,25
+63,k_1,Tattoo,9,Charcoal Cashmere Tuned blue (126),231,280
+63,k_1,Tattoo,12,Deep Bronze,1,1
+63,k_1,Tattoo,19,Nosferatu Cloak (135),11,18
+63,k_1,Tattoo,21,Nosferatu Cloak (149),1,1
+63,k_1,Tattoo,24,Rune Trim,1,1
+63,k_1,Tattoo,25,Tattoo,8,24
+63,k_1,Tattoo,32,plastic,2,4
+64,humanEarLowerR,Basic skin tone 1,,V2-EXCLUDED,798,
+65,humanEarLowerR,Deep 4,,V2-EXCLUDED,698,
+66,humanEarLowerL,Basic skin tone 1,,V2-EXCLUDED,798,
+67,humanEarLowerL,Deep 4,,V2-EXCLUDED,698,
+68,bodyLower,Gun Metal,7,Charcoal Cashmere Tuned blue (102),505,553
+68,bodyLower,Gun Metal,13,Expensive Black Leather,10,17
+68,bodyLower,Gun Metal,15,Gun Metal (139),1619,1458
+68,bodyLower,Gun Metal,16,Gun Metal (36),5,7
+68,bodyLower,Gun Metal,20,Nosferatu Cloak (148),3513,3409
+68,bodyLower,Gun Metal,21,Nosferatu Cloak (149),40,47
+68,bodyLower,Gun Metal,32,plastic,1584,1785
+69,face,Lips,,V2-EXCLUDED,16832,
+70,humanTongue,Red 5,,V2-EXCLUDED,1464,
+71,teethHumanLowerMiddle,teeth,,V2-EXCLUDED,6232,
+72,teethHumanUpperMiddle,teeth,,V2-EXCLUDED,6232,
+73,bodyUpper,Nosferatu Cloak,0, 1,2,2
+73,bodyUpper,Nosferatu Cloak,3,Black Understeel (1),9,24
+73,bodyUpper,Nosferatu Cloak,6,Boot Leather 2,45,101
+73,bodyUpper,Nosferatu Cloak,7,Charcoal Cashmere Tuned blue (102),1749,1712
+73,bodyUpper,Nosferatu Cloak,8,Charcoal Cashmere Tuned blue (120),20,26
+73,bodyUpper,Nosferatu Cloak,9,Charcoal Cashmere Tuned blue (126),1,5
+73,bodyUpper,Nosferatu Cloak,10,Charcoal Cashmere Tuned blue (140),780,749
+73,bodyUpper,Nosferatu Cloak,12,Deep Bronze,238,265
+73,bodyUpper,Nosferatu Cloak,13,Expensive Black Leather,11,23
+73,bodyUpper,Nosferatu Cloak,15,Gun Metal (139),9,26
+73,bodyUpper,Nosferatu Cloak,16,Gun Metal (36),9,31
+73,bodyUpper,Nosferatu Cloak,20,Nosferatu Cloak (148),41,54
+73,bodyUpper,Nosferatu Cloak,21,Nosferatu Cloak (149),6805,6733
+73,bodyUpper,Nosferatu Cloak,24,Rune Trim,8180,7253
+73,bodyUpper,Nosferatu Cloak,27,dummy dark,1,1
+73,bodyUpper,Nosferatu Cloak,29,paint_113,2,4
+73,bodyUpper,Nosferatu Cloak,30,paint_131,5,4
+73,bodyUpper,Nosferatu Cloak,32,plastic,1889,2780
+74,chest,Black Understeel,6,Boot Leather 2,3,24
+74,chest,Black Understeel,7,Charcoal Cashmere Tuned blue (102),437,389
+74,chest,Black Understeel,8,Charcoal Cashmere Tuned blue (120),1,1
+74,chest,Black Understeel,9,Charcoal Cashmere Tuned blue (126),1,7
+74,chest,Black Understeel,12,Deep Bronze,4,11
+74,chest,Black Understeel,13,Expensive Black Leather,239,270
+74,chest,Black Understeel,15,Gun Metal (139),333,280
+74,chest,Black Understeel,16,Gun Metal (36),5,5
+74,chest,Black Understeel,19,Nosferatu Cloak (135),16,31
+74,chest,Black Understeel,21,Nosferatu Cloak (149),3,13
+75,chest,Gun Metal,6,Boot Leather 2,1,40
+75,chest,Gun Metal,7,Charcoal Cashmere Tuned blue (102),41,42
+75,chest,Gun Metal,12,Deep Bronze,1,5
+75,chest,Gun Metal,13,Expensive Black Leather,79,85
+75,chest,Gun Metal,15,Gun Metal (139),574,475
+75,chest,Gun Metal,19,Nosferatu Cloak (135),9,25
+75,chest,Gun Metal,24,Rune Trim,1,32
+76,chest,Nosferatu Cloak,6,Boot Leather 2,16,45
+76,chest,Nosferatu Cloak,7,Charcoal Cashmere Tuned blue (102),1533,1453
+76,chest,Nosferatu Cloak,9,Charcoal Cashmere Tuned blue (126),24,41
+76,chest,Nosferatu Cloak,12,Deep Bronze,4,7
+76,chest,Nosferatu Cloak,13,Expensive Black Leather,352,380
+76,chest,Nosferatu Cloak,15,Gun Metal (139),131,113
+76,chest,Nosferatu Cloak,16,Gun Metal (36),25,25
+76,chest,Nosferatu Cloak,19,Nosferatu Cloak (135),1506,1438
+76,chest,Nosferatu Cloak,20,Nosferatu Cloak (148),23,40
+76,chest,Nosferatu Cloak,21,Nosferatu Cloak (149),14,54
+76,chest,Nosferatu Cloak,32,plastic,1,1
+77,chest,Expensive Black Leather,7,Charcoal Cashmere Tuned blue (102),81,62
+77,chest,Expensive Black Leather,12,Deep Bronze,1,3
+77,chest,Expensive Black Leather,13,Expensive Black Leather,487,493
+77,chest,Expensive Black Leather,20,Nosferatu Cloak (148),1,1
+77,chest,Expensive Black Leather,21,Nosferatu Cloak (149),1,1
+78,chest,Charcoal Cashmere Tuned blue,7,Charcoal Cashmere Tuned blue (102),920,868
+78,chest,Charcoal Cashmere Tuned blue,12,Deep Bronze,1,2
+78,chest,Charcoal Cashmere Tuned blue,13,Expensive Black Leather,64,79
+78,chest,Charcoal Cashmere Tuned blue,15,Gun Metal (139),4,3
+78,chest,Charcoal Cashmere Tuned blue,16,Gun Metal (36),11,11
+78,chest,Charcoal Cashmere Tuned blue,19,Nosferatu Cloak (135),6,6
+78,chest,Charcoal Cashmere Tuned blue,20,Nosferatu Cloak (148),3,15
+78,chest,Charcoal Cashmere Tuned blue,21,Nosferatu Cloak (149),3,13
+78,chest,Charcoal Cashmere Tuned blue,24,Rune Trim,1,9
+78,chest,Charcoal Cashmere Tuned blue,32,plastic,3,6
+79,eyebrowL,Sauteed Mushroom Brunette,,V2-EXCLUDED,3488,
+80,eyebrowR,Sauteed Mushroom Brunette,,V2-EXCLUDED,3488,
+81,torsoBridge,Charcoal Cashmere Tuned blue,7,Charcoal Cashmere Tuned blue (102),1092,955
+81,torsoBridge,Charcoal Cashmere Tuned blue,13,Expensive Black Leather,1,11
+81,torsoBridge,Charcoal Cashmere Tuned blue,16,Gun Metal (36),2,2
+81,torsoBridge,Charcoal Cashmere Tuned blue,20,Nosferatu Cloak (148),5,80
+81,torsoBridge,Charcoal Cashmere Tuned blue,21,Nosferatu Cloak (149),1,8
+81,torsoBridge,Charcoal Cashmere Tuned blue,32,plastic,9,53
