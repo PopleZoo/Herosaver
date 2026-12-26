@@ -1855,7 +1855,7 @@ window.saveGlbExact = async () => {
     }
   }
 
-  // Dominant paint per mesh (mean atlas colour, brightness-normalised):
+  // Dominant paint per mesh (mean atlas colour, raw RGB):
   // entries[0] is arbitrary object-key order, and multi-paint meshes need
   // the paint that actually covers most of the surface for alpha/PBR.
   const colorData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
@@ -1881,17 +1881,13 @@ window.saveGlbExact = async () => {
       sr += colorData[o]; sg += colorData[o + 1]; sb += colorData[o + 2]; n++
     }
     if (!n) return null
-    const norm = c => {
-      const m = Math.max(c[0], c[1], c[2], 1e-6)
-      return [c[0] / m, c[1] / m, c[2] / m]
-    }
-    const meanN = norm([sr / n / 255, sg / n / 255, sb / n / 255])
+    const meanN = [sr / n / 255, sg / n / 255, sb / n / 255]
     let best = null
     let bestD = Infinity
     for (const e of entries) {
       if (!e.stops || !e.stops.length) continue
       for (const stop of e.stops) {
-        const sn = norm(stop)
+        const sn = stop
         const d = Math.hypot(meanN[0] - sn[0], meanN[1] - sn[1], meanN[2] - sn[2])
         if (d < bestD) { bestD = d; best = e }
       }
@@ -1912,11 +1908,14 @@ window.saveGlbExact = async () => {
     const rect = dm.rect
     const W = canvas.width
     const H = canvas.height
-    const norm = c => {
-      const m = Math.max(c[0], c[1], c[2], 1e-6)
-      return [c[0] / m, c[1] / m, c[2] / m]
-    }
-    const stopsN = entries.map(e => (e.stops || []).map(norm))
+    // Brightness-aware matching (combined with families-style zones):
+    // raw RGB distance to paint stops (already 0-1 sRGB). The previous
+    // max-normalised chroma discarded brightness and could not separate
+    // the dark paints (Gun Metal vs Nosferatu vs leather all ~same
+    // chroma), misassigning metal zones en masse vs the official
+    // families export. Geometry/face handling unchanged (v2 smooth +
+    // unsplit face retained).
+    const stopsN = entries.map(e => (e.stops || []))
     // Coherence gate: count shared edges whose two triangles landed in
     // different regions. Patterned cloth (shirt panels) colour-matches
     // essentially randomly per triangle (60% transitions measured on
@@ -1939,7 +1938,7 @@ window.saveGlbExact = async () => {
       const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
       const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
       const o = (y * W + x) * 4
-      const colN = norm([colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255])
+      const colN = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
       let best = null
       let bestD = Infinity
       entries.forEach((e, ei) => {
