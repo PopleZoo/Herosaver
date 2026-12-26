@@ -1865,7 +1865,14 @@ window.saveGlbExact = async () => {
     const rect = dm.rect
     const W = canvas.width
     const H = canvas.height
-    let sr = 0; let sg = 0; let sb = 0; let n = 0
+    // Plurality vote by per-triangle raw-RGB nearest stop (brightness-
+    // aware, as in splitByPaint): the previous mesh-mean colour of mixed
+    // zones (skin + cloth + dark trim) lands in no-man's-land and can
+    // pick a mid-tone paint covering almost none of the surface (raw-RGB
+    // mean picked metallic Charcoal over the whole bodyUpper; chroma
+    // mean picked it over the whole face too). Vote picks the paint
+    // that actually covers most triangles.
+    const votes = new Map()
     const step = Math.max(3, Math.floor(indices.length / 9000) * 3)
     for (let i = 0; i + 2 < indices.length; i += step) {
       let u = 0; let v = 0
@@ -1878,20 +1885,21 @@ window.saveGlbExact = async () => {
       const x = Math.min(W - 1, Math.max(0, Math.floor(au * W)))
       const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
       const o = (y * W + x) * 4
-      sr += colorData[o]; sg += colorData[o + 1]; sb += colorData[o + 2]; n++
-    }
-    if (!n) return null
-    const meanN = [sr / n / 255, sg / n / 255, sb / n / 255]
-    let best = null
-    let bestD = Infinity
-    for (const e of entries) {
-      if (!e.stops || !e.stops.length) continue
-      for (const stop of e.stops) {
-        const sn = stop
-        const d = Math.hypot(meanN[0] - sn[0], meanN[1] - sn[1], meanN[2] - sn[2])
-        if (d < bestD) { bestD = d; best = e }
+      const col = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
+      let best = null
+      let bestD = Infinity
+      for (const e of entries) {
+        if (!e.stops || !e.stops.length) continue
+        for (const stop of e.stops) {
+          const d = Math.hypot(col[0] - stop[0], col[1] - stop[1], col[2] - stop[2])
+          if (d < bestD) { bestD = d; best = e }
+        }
       }
+      if (best && bestD <= 0.35) votes.set(best, (votes.get(best) || 0) + 1)
     }
+    let best = null
+    let bestN = -1
+    for (const [e, n] of votes) if (n > bestN) { bestN = n; best = e }
     return best
   }
 
