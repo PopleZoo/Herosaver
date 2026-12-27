@@ -1298,6 +1298,13 @@ window.saveGlbExactV1 = async () => {
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
 
+  // Let render frames run so HF skeleton pose matrices are current after
+  // the atlas rebake (double-model characters carry two skeletons; baking
+  // against stale bone matrices collapsed one body's vertices into
+  // degenerate drops and lost its side-by-side offset entirely), then
+  // force a scene-wide matrix update before collecting meshes.
+  await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)))
+  try { CK.scene.updateMatrixWorld(true) } catch (e) {}
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
   character.updateMatrixWorld(true)
   const directMeshes = []
@@ -1779,6 +1786,13 @@ window.saveGlbExact = async () => {
   const rects = atlasLayout.rects || {}
   const { meshPaintIds, paintEntry } = makePaintHelpers()
 
+  // Let render frames run so HF skeleton pose matrices are current after
+  // the atlas rebake (double-model characters carry two skeletons; baking
+  // against stale bone matrices collapsed one body's vertices into
+  // degenerate drops and lost its side-by-side offset entirely), then
+  // force a scene-wide matrix update before collecting meshes.
+  await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)))
+  try { CK.scene.updateMatrixWorld(true) } catch (e) {}
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
   character.updateMatrixWorld(true)
   const directMeshes = []
