@@ -1994,6 +1994,7 @@ window.saveGlbExact = async () => {
     const triCount = Math.floor(indices.length / 3)
     const triEntry = new Array(triCount)
     const triColor = new Float32Array(triCount * 3)
+    const triPhys = new Float32Array(triCount * 2)
     const triNeighbours = Array.from({ length: triCount }, () => [])
     const edgeOwner = new Map()
     const sharedEdgePairs = []
@@ -2011,40 +2012,47 @@ window.saveGlbExact = async () => {
       const o = (y * W + x) * 4
       const colN = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
       triColor[t * 3] = colN[0]; triColor[t * 3 + 1] = colN[1]; triColor[t * 3 + 2] = colN[2]
-      // Physical-metalness gate (high side only): strongly metallic
-      // texels (>=0.45) only match metal-surface paints; colour alone
-      // misassigns some dark metal zones elsewhere. The low-side gate was
-      // removed in iter12: bake metalness does not separate paints
-      // (DeepBronze plate texels sit ~0.28, Charcoal cloth ~0.33), so
-      // low-side exclusion banned true metal paints from their own zones.
-      // Zone-level correction lives in the component passes below.
-      let metalness = -1
+      // Physical texels at the same tri UV (HF layout rect): R=roughness,
+      // G=metalness. HF bake zones carry each paint def's (rough, metal)
+      // flat -- chest Gun Metal 0.8/1 vs Black Understeel 0.42/1 vs
+      // Charcoal cloth 0.33/0 -- so the physical vector identifies the
+      // paint zone authoritatively where darkened colour texels cannot
+      // (iter12 audit: Gun plate texels [82,73,70] sit nearer Black
+      // Understeel stops by colour alone and rendered near-black under
+      // cloth assignment). Score = colour distance + 0.5 * physical
+      // distance to the entry def; the physical term vanishes when no
+      // physical atlas is available (colour-only fallback).
+      let roughTex = -1, metalTex = -1
       if (physicalPixels && dm.rect) {
         const pau = dm.rect[0] + (u / 3) * dm.rect[2]
         const pav = dm.rect[1] + (v / 3) * dm.rect[3]
         const px2 = Math.min(pw - 1, Math.max(0, Math.floor(pau * pw)))
         const py2 = Math.min(ph - 1, Math.max(0, Math.floor(pav * ph)))
-        metalness = physicalPixels[(py2 * pw + px2) * 4 + 1] / 255
+        const po = (py2 * pw + px2) * 4
+        roughTex = physicalPixels[po] / 255
+        metalTex = physicalPixels[po + 1] / 255
       }
-      const isMetalEntry = e => e.surface === 'metal'
+      triPhys[t * 2] = roughTex; triPhys[t * 2 + 1] = metalTex
       let best = null
-      let bestD = Infinity
-      const searchEntries = (gated) => {
-        entries.forEach((e, ei) => {
-          if (gated && metalness >= 0) {
-            if (metalness >= 0.45 && !isMetalEntry(e)) return
-          }
-          for (const sn of stopsN[ei]) {
-            const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
-            if (d < bestD) { bestD = d; best = e }
-          }
-        })
-      }
-      searchEntries(true)
-      if (!best) searchEntries(false)
+      let bestScore = Infinity
+      let bestColourD = Infinity
+      entries.forEach((e, ei) => {
+        let cDist = Infinity
+        for (const sn of stopsN[ei]) {
+          const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
+          if (d < cDist) cDist = d
+        }
+        let score = cDist
+        if (roughTex >= 0 && metalTex >= 0) {
+          score += 0.5 * Math.hypot(roughTex - (e.roughness !== undefined && e.roughness !== null ? e.roughness : 0.6), metalTex - (e.metallic !== undefined && e.metallic !== null ? e.metallic : 0))
+        }
+        if (score < bestScore) { bestScore = score; bestColourD = cDist; best = e }
+      })
       // Unmatched texels (padding, shaded/decal areas) take the dominant
-      // paint instead of whichever stop happens to be nearest.
-      triEntry[t] = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
+      // paint instead of whichever stop happens to be nearest. Colour
+      // distance gates this (physical terms are zone evidence, not
+      // match quality).
+      triEntry[t] = bestColourD <= 0.35 ? best : (fallbackEntry || entries[0])
       for (let c = 0; c < 3; c++) {
         const a = indices[i + c]
         const b = indices[i + ((c + 1) % 3)]
@@ -2166,7 +2174,9 @@ window.saveGlbExact = async () => {
     // its assigned paint is a misassigned zone -- e.g. breast plates
     // colour-matched to Charcoal cloth and smoothing-eroded, rendering
     // near-black instead of dull metal. Flip whole components on a clear
-    // margin (best < 0.8 * current and best < 0.35 matcher threshold);
+    // margin under the combined colour+physical score (see initial
+    // assignment); colour-only scoring here would undo physical zone
+    // identification (darkened Gun texels sit nearer Black Understeel stops).
     // legit cloth/leather zones stay since their mean texels sit closest
     // to their own stops. Runs both directions (metal->cloth enclaves
     // on cloth zones flip back the same way).
@@ -2187,19 +2197,24 @@ window.saveGlbExact = async () => {
           }
         }
         if (comp.length < 12) continue
-        let mr = 0, mg = 0, mb = 0
-        for (const cur of comp) { mr += triColor[cur * 3]; mg += triColor[cur * 3 + 1]; mb += triColor[cur * 3 + 2] }
+        let mr = 0, mg = 0, mb = 0, mpr = 0, mpm = 0, np = 0
+        for (const cur of comp) {
+          mr += triColor[cur * 3]; mg += triColor[cur * 3 + 1]; mb += triColor[cur * 3 + 2]
+          if (triPhys[cur * 2] >= 0) { mpr += triPhys[cur * 2]; mpm += triPhys[cur * 2 + 1]; np++ }
+        }
         mr /= comp.length; mg /= comp.length; mb /= comp.length
-        const distTo = e => {
+        const scoreTo = e => {
           let bd = Infinity
           for (const sn of (e.stops || [])) { const d = Math.hypot(mr - sn[0], mg - sn[1], mb - sn[2]); if (d < bd) bd = d }
+          if (!isFinite(bd)) return bd
+          if (np) bd += 0.5 * Math.hypot(mpr / np - (e.roughness !== undefined && e.roughness !== null ? e.roughness : 0.6), mpm / np - (e.metallic !== undefined && e.metallic !== null ? e.metallic : 0))
           return bd
         }
-        const curDist = distTo(entry3)
-        if (!isFinite(curDist)) continue
-        let bestEntry = null; let bestDist = Infinity
-        for (const e of entries) { const d = distTo(e); if (d < bestDist) { bestDist = d; bestEntry = e } }
-        if (bestEntry && bestEntry !== entry3 && bestDist < 0.35 && bestDist < curDist * 0.8) pending3.push([comp, bestEntry])
+        const curScore = scoreTo(entry3)
+        if (!isFinite(curScore)) continue
+        let bestEntry = null; let bestScore = Infinity
+        for (const e of entries) { const d = scoreTo(e); if (d < bestScore) { bestScore = d; bestEntry = e } }
+        if (bestEntry && bestEntry !== entry3 && bestScore < curScore * 0.8) pending3.push([comp, bestEntry])
       }
       if (!pending3.length) break
       for (const [comp, e] of pending3) for (const cur of comp) triEntry[cur] = e
