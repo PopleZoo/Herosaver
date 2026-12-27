@@ -590,6 +590,53 @@ const compositePartDecals = async (type, canvas, layout, additive = false, preRe
 // the connected components within each mesh (via welded vertex sharing).
 // A shell is dropped only when it sits above the largest volume gap AND
 // encloses the union bbox of everything kept.
+// Double-model merge: characters built from two merged models carry two
+// skeletons (bone0 uuids) with duplicate-name bodies (bodyUpper/bodyLower/
+// face/legs/feet) whose second copies bake partially collapsed (second
+// skeleton pose never lands in matrixWorld at bake time) and z-fight the
+// first model's surfaces. Keep the primary model's duplicate-name bodies
+// (largest face wins primary), drop later models' duplicate-name non-kit
+// meshes, and keep every unique-name mesh (clothing/kit layers from both
+// models) -- the combined single-model export. Single-skeleton characters
+// are untouched (one group -> no-op).
+const dropDoubleModelDuplicates = directMeshes => {
+  const keyOf = dm => {
+    try {
+      const sk = dm.mesh && dm.mesh.skeleton
+      if (sk && sk.bones && sk.bones[0] && sk.bones[0].uuid) return 'skel:' + sk.bones[0].uuid
+    } catch (e) {}
+    return 'static'
+  }
+  const groups = new Map()
+  for (const dm of directMeshes) {
+    const k = keyOf(dm)
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k).push(dm)
+  }
+  const skelGroups = [...groups.keys()].filter(k => k !== 'static')
+  if (skelGroups.length < 2) return
+  let primary = skelGroups[0]
+  let bestFaceTris = -1
+  for (const k of skelGroups) {
+    for (const dm of groups.get(k)) {
+      if (dm.name === 'face') {
+        const t = Math.floor(dm.baked.indices.length / 3)
+        if (t > bestFaceTris) { bestFaceTris = t; primary = k }
+      }
+    }
+  }
+  const primaryNames = new Set(groups.get(primary).map(dm => dm.name).filter(Boolean))
+  const dropped = []
+  for (let i = directMeshes.length - 1; i >= 0; i--) {
+    const dm = directMeshes[i]
+    const k = keyOf(dm)
+    if (k === primary || k === 'static') continue
+    if (!dm.name || dm.name.startsWith('k_')) continue
+    if (primaryNames.has(dm.name)) { dropped.push(dm.name); directMeshes.splice(i, 1) }
+  }
+  if (dropped.length) console.log(`[Herosaver] double-model merge: dropped ${dropped.length} duplicate body mesh(es): ${[...new Set(dropped)].join(', ')}`)
+}
+
 const dropCubeShells = directMeshes => {
   const shells = []
   for (const dm of directMeshes) {
@@ -1339,6 +1386,7 @@ window.saveGlbExactV1 = async () => {
     })
   })
 
+  dropDoubleModelDuplicates(directMeshes)
   dropCubeShells(directMeshes)
 
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
@@ -1827,6 +1875,7 @@ window.saveGlbExact = async () => {
     })
   })
 
+  dropDoubleModelDuplicates(directMeshes)
   dropCubeShells(directMeshes)
   // Repacked shared atlas (best-of-both lesson): HF bake layout packs mesh
   // rects into power-of-two slots (tiny kits starved, edge-adjacent rects
