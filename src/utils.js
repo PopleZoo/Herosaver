@@ -291,6 +291,40 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
     if (cx * cx + cy * cy + cz * cz >= 1e-14 * maxEdge2 * maxEdge2) kept.push(indices[i], indices[i + 1], indices[i + 2])
   }
 
+  // Winding/normal consistency: mirrored-skeleton kits can bake with
+  // triangle winding opposite to their authored vertex normals (the
+  // global mirroredPose flip above cannot correct per-mesh HF winding
+  // conventions, which differ between mirrored counterparts -- e.g.
+  // k_4/k_7/k_24 bake inverted while k_5/k_6 bake correct). Inverted
+  // winding makes renderers flip shading normals for back faces, so the
+  // surface reflects the opposite environment (chrome-silver tubes in
+  // photo HDRI where the processed model shows dark bronze). If mean
+  // face-normal vs vertex-normal agreement is clearly negative, flip
+  // index order so winding matches the authored normals.
+  if (normals && kept.length >= 30) {
+    let dotSum = 0
+    let dotN = 0
+    for (let i = 0; i + 2 < kept.length; i += 3) {
+      const a = kept[i] * 3; const b = kept[i + 1] * 3; const c = kept[i + 2] * 3
+      const ux = positions[b] - positions[a]; const uy = positions[b + 1] - positions[a + 1]; const uz = positions[b + 2] - positions[a + 2]
+      const vx = positions[c] - positions[a]; const vy = positions[c + 1] - positions[a + 1]; const vz = positions[c + 2] - positions[a + 2]
+      let fx = uy * vz - uz * vy; let fy = uz * vx - ux * vz; let fz = ux * vy - uy * vx
+      const fl = Math.hypot(fx, fy, fz); if (!fl) continue
+      fx /= fl; fy /= fl; fz /= fl
+      let nx = normals[a] + normals[b] + normals[c]
+      let ny = normals[a + 1] + normals[b + 1] + normals[c + 1]
+      let nz = normals[a + 2] + normals[b + 2] + normals[c + 2]
+      const nl = Math.hypot(nx, ny, nz); if (!nl) continue
+      nx /= nl; ny /= nl; nz /= nl
+      dotSum += fx * nx + fy * ny + fz * nz; dotN++
+    }
+    if (dotN >= 10 && dotSum / dotN < -0.2) {
+      for (let i = 0; i + 2 < kept.length; i += 3) {
+        const t = kept[i + 1]; kept[i + 1] = kept[i + 2]; kept[i + 2] = t
+      }
+    }
+  }
+
   let outNormals = normals
   if (!outNormals) {
     // No authored normals: derive smooth per-vertex normals from the baked
