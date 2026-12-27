@@ -1252,6 +1252,14 @@ const makePaintHelpers = () => {
     return {
       name,
       surface,
+      // Gradient-stop physical arrays (def.rough/def.metal per stop):
+      // bake texels interpolate these per gradient position, so zone
+      // scoring must use distance to the stop set, not the average --
+      // averaging penalizes gradient paints (Bodysuit rough
+      // [0.48,0.76,0.34]) against flat paints (Rune Trim 0.4) and
+      // misassigns their zones to shiny metal.
+      roughArr: Array.isArray(def.rough) ? def.rough.filter(v => typeof v === 'number') : [],
+      metalArr: Array.isArray(def.metal) ? def.metal.filter(v => typeof v === 'number') : [],
       metallic: metal === null ? fallback.metallic : metal,
       roughness: rough === null ? fallback.roughness : rough,
       clearcoat: fallback.clearcoat,
@@ -1986,6 +1994,19 @@ window.saveGlbExact = async () => {
     // families export. Geometry/face handling unchanged (v2 smooth +
     // unsplit face retained).
     const stopsN = entries.map(e => (e.stops || []))
+    // Distance from a physical texel (rough, metal) to an entry's
+    // gradient-stop set (paired by stop index, min over stops).
+    const physDistTo = (e, tr, tm) => {
+      const ra = e.roughArr && e.roughArr.length ? e.roughArr : [e.roughness !== undefined && e.roughness !== null ? e.roughness : 0.6]
+      const ma = e.metalArr && e.metalArr.length ? e.metalArr : [e.metallic !== undefined && e.metallic !== null ? e.metallic : 0]
+      let bd = Infinity
+      const nn = Math.max(ra.length, ma.length)
+      for (let k = 0; k < nn; k++) {
+        const d = Math.hypot(tr - ra[Math.min(k, ra.length - 1)], tm - ma[Math.min(k, ma.length - 1)])
+        if (d < bd) bd = d
+      }
+      return bd
+    }
     // Coherence gate: count shared edges whose two triangles landed in
     // different regions. Patterned cloth (shirt panels) colour-matches
     // essentially randomly per triangle (60% transitions measured on
@@ -2044,7 +2065,7 @@ window.saveGlbExact = async () => {
         }
         let score = cDist
         if (roughTex >= 0 && metalTex >= 0) {
-          score += 0.5 * Math.hypot(roughTex - (e.roughness !== undefined && e.roughness !== null ? e.roughness : 0.6), metalTex - (e.metallic !== undefined && e.metallic !== null ? e.metallic : 0))
+          score += 0.5 * physDistTo(e, roughTex, metalTex)
         }
         if (score < bestScore) { bestScore = score; bestColourD = cDist; best = e }
       })
@@ -2203,17 +2224,25 @@ window.saveGlbExact = async () => {
           if (triPhys[cur * 2] >= 0) { mpr += triPhys[cur * 2]; mpm += triPhys[cur * 2 + 1]; np++ }
         }
         mr /= comp.length; mg /= comp.length; mb /= comp.length
-        const scoreTo = e => {
+        // Physical term: mean per-tri distance to each entry's gradient
+        // stop set (distance-of-means would erase gradient variation).
+        const physMean = entries.map(e => {
+          if (!np) return 0
+          let sm = 0
+          for (const cur of comp) { const pr2 = triPhys[cur * 2]; if (pr2 >= 0) sm += physDistTo(e, pr2, triPhys[cur * 2 + 1]) }
+          return sm / np
+        })
+        const scoreTo = (e, ei) => {
           let bd = Infinity
           for (const sn of (e.stops || [])) { const d = Math.hypot(mr - sn[0], mg - sn[1], mb - sn[2]); if (d < bd) bd = d }
           if (!isFinite(bd)) return bd
-          if (np) bd += 0.5 * Math.hypot(mpr / np - (e.roughness !== undefined && e.roughness !== null ? e.roughness : 0.6), mpm / np - (e.metallic !== undefined && e.metallic !== null ? e.metallic : 0))
+          if (np) bd += 0.5 * physMean[ei]
           return bd
         }
-        const curScore = scoreTo(entry3)
+        const curScore = scoreTo(entry3, entries.indexOf(entry3))
         if (!isFinite(curScore)) continue
         let bestEntry = null; let bestScore = Infinity
-        for (const e of entries) { const d = scoreTo(e); if (d < bestScore) { bestScore = d; bestEntry = e } }
+        entries.forEach((e, ei) => { const d = scoreTo(e, ei); if (d < bestScore) { bestScore = d; bestEntry = e } })
         if (bestEntry && bestEntry !== entry3 && bestScore < curScore * 0.8) pending3.push([comp, bestEntry])
       }
       if (!pending3.length) break
@@ -2270,6 +2299,7 @@ window.saveGlbExact = async () => {
     const isMetalResponse = meanMetal >= 0.4
     // Eyeballs only (eyeL/eyeR/eye names) — /^eye/ also caught eyebrows.
     const isEye = dm.name === 'eyeL' || dm.name === 'eyeR' || /^eyes?$/i.test(dm.name)
+    const isEyebrow = /^eyebrows?[LR]$/i.test(dm.name || '')
     const isTeeth = /teeth/i.test(dm.name)
     let pbr = null
     if (isEye) {
@@ -2278,6 +2308,12 @@ window.saveGlbExact = async () => {
     } else if (isTeeth) {
       const fp = familyPbr('teeth')
       pbr = { name: 'teeth', surface: 'teeth', metallic: fp.metallic, roughness: fp.roughness, clearcoat: fp.clearcoat, sheen: 0, alpha: 1, emissive: null, stops: [] }
+    } else if (isEyebrow) {
+      // Eyebrows take the families hair-paint scalars (paint_113:
+      // metallic 0 / roughness 0.5 / clearcoat): the brow paint def
+      // carries metal 1, which rendered the brows as shiny metal
+      // against the processed model's matte hair.
+      pbr = { name: 'eyebrow', surface: 'hair', metallic: 0, roughness: 0.5, clearcoat: 0.3, sheen: 0, alpha: 1, emissive: null, stops: [] }
     } else {
       pbr = (entries.length > 1 ? dominantPaint(dm, entries) : null) || entries[0] || null
     }
@@ -2376,7 +2412,7 @@ window.saveGlbExact = async () => {
     // unsplit: regrouping their small tris speckles paint scalars into
     // sawtooth facets along the chin/jaw collar (verified on combined7).
     const isFace = dm.name === 'face' || dm.name === 'faceUpper' || ['k_11', 'k_12', 'k_22', 'k_29', 'k_30', 'k_31'].includes(dm.name)
-    if (!isEye && !isTeeth && !isFace && entries.length > 1) {
+    if (!isEye && !isTeeth && !isEyebrow && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
