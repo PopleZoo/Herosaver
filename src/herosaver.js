@@ -181,7 +181,13 @@ const getAtlasLayout = () => {
 
 // Atlas rect for a mesh: the material's uvPosScl uniform is [ox, oy, sx, sy]
 // and works for unnamed meshes too; fall back to the layout string by name.
+// Eye meshes are the exception (see bakeEyes): their uvPosScl rects can lie
+// inside another part's layout rect, so bakeEyes may record a layout-rect
+// override here that collect/crop must honour instead.
+const eyeRectOverrides = new WeakMap()
 const getMeshRect = (mesh, rects) => {
+  const override = mesh && eyeRectOverrides.get(mesh)
+  if (override) return override
   const v = mesh.material && mesh.material.uniforms &&
     mesh.material.uniforms.uvPosScl && mesh.material.uniforms.uvPosScl.value
   const arr = v && v.toArray ? v.toArray() : v
@@ -397,10 +403,29 @@ const bakeEyes = atlasCanvas => {
   character.traverse(mesh => {
     const uniforms = mesh.material && mesh.material.uniforms
     if (!uniforms || !uniforms.irisAndDistanceTexture || !uniforms.scleraTexture) return
-    const rect = getMeshRect(mesh, rects)
+    let rect = getMeshRect(mesh, rects)
     if (!rect) {
       console.warn('[Herosaver] eye mesh has no atlas rect:', mesh.name)
       return
+    }
+    // Collision guard (Masked Ball Attire, iter29): eye materials carry
+    // uvPosScl rects inside another part's layout rect (eyeL/eyeR slots
+    // [0.625/0.688,0.75,0.063,0.125] lie inside glovesL's layout rect
+    // [0.625,0.75,0.125,0.125]). Painting the procedural eye look there
+    // overwrote glovesL in this canvas copy (exported gauntlet sampled
+    // eyeball texels, user-visible red forearm in Blender) while HF's own
+    // atlas renders glovesL dark [24,33,56] at those UVs. When the
+    // uvPosScl rect overlaps a non-eye layout rect, paint at the eye's
+    // own layout rect instead and record an override so collect/crop
+    // reads the same rect. No collision -> previous behaviour unchanged.
+    const layoutRect = rects[mesh.name]
+    const overlaps = (a, b) => a && b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    if (layoutRect && rect !== layoutRect && Object.keys(rects).some(k => !/^eyes?[LR]?$/i.test(k) && overlaps(rect, rects[k]))) {
+      console.log(`[Herosaver] eye rect for "${mesh.name}" collides with another part - baking eyes at layout rect instead of uvPosScl`)
+      eyeRectOverrides.set(mesh, layoutRect)
+      rect = layoutRect
+    } else {
+      eyeRectOverrides.delete(mesh)
     }
 
     const iris = textureToImageData(uniforms.irisAndDistanceTexture.value)

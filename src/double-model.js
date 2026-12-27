@@ -15,6 +15,23 @@
 // same data. The merge therefore keeps the primary model's bodies plus
 // every healthy unique mesh (clothing/kits) from all models, and drops
 // collapsed non-primary meshes automatically.
+//
+// Iter29 (Masked Ball Attire, 3 body skeletons) re-probed the pose path
+// before adding any repair: for every bone actually used by skinning on
+// all three skeletons (437/338/322 bones), skeleton.boneMatrices equals
+// transpose(bone.matrixWorld * boneInverse) exactly (max diff 0), which
+// is precisely what HF's compiled getBoneMatrix() reconstructs from
+// boneTexture -- so the exporter's existing matrixWorld bake IS the HF
+// shader pose, for primary and non-primary skeletons alike. Sampled
+// arm/torso verts bake healthy (distinct ~0.99) under current/FK-locals/
+// FK-stored/bind variants; character.data.transforms overrides match
+// live bone locals for only 16-17/49 (non-primary) vs 41/49 (primary)
+// bodyUpper bones and contain NaN entries, i.e. saved-state data, not
+// the live pose source -- applying them would double-pose. Masked bind
+// positions are healthy on all 3 models (unlike Simon Set B), so no
+// transplant/bind-expand repair is needed there; planMerge keeps its
+// iter28 semantics (coincident duplicates drop, healthy offset models
+// keep as union) and only collapses genuinely collapsed meshes.
 
 const isSynthesizedName = name => !name || /^mesh_\d+$/.test(name)
 
