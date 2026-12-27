@@ -2048,13 +2048,13 @@ window.saveGlbExact = async () => {
         const py2 = Math.min(ph - 1, Math.max(0, Math.floor(pav * ph)))
         metalness = physicalPixels[(py2 * pw + px2) * 4 + 1] / 255
       }
-      const isMetalEntry = e => (e.metallic >= 0.8 || e.surface === 'metal')
+      const isMetalEntry = e => e.surface === 'metal'
       let best = null
       let bestD = Infinity
       const searchEntries = (gated) => {
         entries.forEach((e, ei) => {
           if (gated && metalness >= 0) {
-            if (metalness >= 0.55 && !isMetalEntry(e)) return
+            if (metalness >= 0.45 && !isMetalEntry(e)) return
             if (metalness <= 0.30 && isMetalEntry(e)) return
           }
           for (const sn of stopsN[ei]) {
