@@ -590,65 +590,6 @@ const compositePartDecals = async (type, canvas, layout, additive = false, preRe
 // the connected components within each mesh (via welded vertex sharing).
 // A shell is dropped only when it sits above the largest volume gap AND
 // encloses the union bbox of everything kept.
-// Drop exact-duplicate meshes (double-model characters: two bodies
-// merged into one character share identical bodyUpper/bodyLower/legs/
-// feet geometry assets under the same mesh name). Both copies bake to
-// the same paints/rect, so the later copy is pure duplicate triangles
-// that z-fight in every renderer. A later same-name mesh is dropped
-// only when tri counts match AND >95% of its tri centroids land within
-// one 0.02 grid cell of the kept mesh's centroids (asset reuse with
-// small pose offsets still counts; genuinely different same-name kits
-// with different tri counts are always kept).
-const dedupeExactDuplicateMeshes = directMeshes => {
-  const byName = new Map()
-  directMeshes.forEach((dm, idx) => {
-    if (!dm.name) return
-    if (!byName.has(dm.name)) byName.set(dm.name, [])
-    byName.get(dm.name).push(idx)
-  })
-  const drop = new Set()
-  const droppedNames = []
-  for (const [name, idxs] of byName) {
-    if (idxs.length < 2) continue
-    const keptIdx = []
-    for (const idx of idxs) {
-      const dm = directMeshes[idx]
-      const trisB = Math.floor(dm.baked.indices.length / 3)
-      let dup = false
-      for (const kIdx of keptIdx) {
-        const km = directMeshes[kIdx]
-        if (Math.floor(km.baked.indices.length / 3) !== trisB) continue
-        const grid = new Set()
-        const kp = km.baked.positions, ki = km.baked.indices
-        for (let t = 0; t + 2 < ki.length; t += 3) {
-          const a = ki[t] * 3, b = ki[t + 1] * 3, c = ki[t + 2] * 3
-          const cx = (kp[a] + kp[b] + kp[c]) / 3, cy = (kp[a + 1] + kp[b + 1] + kp[c + 1]) / 3, cz = (kp[a + 2] + kp[b + 2] + kp[c + 2]) / 3
-          grid.add(Math.round(cx * 50) + ',' + Math.round(cy * 50) + ',' + Math.round(cz * 50))
-        }
-        const bp = dm.baked.positions, bi = dm.baked.indices
-        let hit = 0
-        for (let t = 0; t + 2 < bi.length; t += 3) {
-          const a = bi[t] * 3, b = bi[t + 1] * 3, c = bi[t + 2] * 3
-          const kx = Math.round(((bp[a] + bp[b] + bp[c]) / 3) * 50)
-          const ky = Math.round(((bp[a + 1] + bp[b + 1] + bp[c + 1]) / 3) * 50)
-          const kz = Math.round(((bp[a + 2] + bp[b + 2] + bp[c + 2]) / 3) * 50)
-          let found = false
-          for (let dx = -1; dx <= 1 && !found; dx++) for (let dy = -1; dy <= 1 && !found; dy++) for (let dz = -1; dz <= 1; dz++) {
-            if (grid.has((kx + dx) + ',' + (ky + dy) + ',' + (kz + dz))) { found = true; break }
-          }
-          if (found) hit++
-        }
-        if (trisB && hit / trisB > 0.95) { dup = true; break }
-      }
-      if (dup) { drop.add(idx); droppedNames.push(name) } else keptIdx.push(idx)
-    }
-  }
-  if (drop.size) {
-    for (const idx of [...drop].sort((a, b) => b - a)) directMeshes.splice(idx, 1)
-    console.log(`[Herosaver] dropped ${drop.size} exact duplicate mesh(es): ${droppedNames.join(', ')}`)
-  }
-}
-
 const dropCubeShells = directMeshes => {
   const shells = []
   for (const dm of directMeshes) {
@@ -1392,7 +1333,6 @@ window.saveGlbExactV1 = async () => {
   })
 
   dropCubeShells(directMeshes)
-  dedupeExactDuplicateMeshes(directMeshes)
 
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
@@ -1874,7 +1814,6 @@ window.saveGlbExact = async () => {
   })
 
   dropCubeShells(directMeshes)
-  dedupeExactDuplicateMeshes(directMeshes)
   // Repacked shared atlas (best-of-both lesson): HF bake layout packs mesh
   // rects into power-of-two slots (tiny kits starved, edge-adjacent rects
   // mip-bleed). Repack islands area-proportionally into a padded
