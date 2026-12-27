@@ -68,7 +68,11 @@ const bakeSkinnedVertex = (() => {
     return Math.abs(m - 1.0)
   }
 
-  return (mesh, index) => {
+  // Optional boneMatrixProvider(mesh, boneIndex, skeleton) may return a
+  // Matrix4-like {elements} to use instead of bone.matrixWorld *
+  // boneInverse (null/undefined keeps the default recompute). Default
+  // behaviour (no provider) is unchanged.
+  return (mesh, index, boneMatrixProvider) => {
     const geometry = mesh.geometry
     const posAttr = geometry.getAttribute('position')
 
@@ -123,7 +127,9 @@ const bakeSkinnedVertex = (() => {
         if (!bone || !inverse) continue
 
         // boneMatrix = boneWorld * boneInverse (mirrors what the shader reads from boneTexture)
-        tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
+        const provided = boneMatrixProvider ? boneMatrixProvider(mesh, boneIndex, mesh.skeleton) : null
+        if (provided && provided.elements) tempMatrix.copy(provided)
+        else tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
         tempVec.copy(morphed).applyMatrix4(tempMatrix).multiplyScalar(weight)
         skinned.add(tempVec)
         skinSum += weight
@@ -160,7 +166,7 @@ const bakeSkinnedNormal = (() => {
     return Math.abs(m - 1.0)
   }
 
-  return (mesh, index) => {
+  return (mesh, index, boneMatrixProvider) => {
     const geometry = mesh.geometry
     const normalAttr = geometry.getAttribute('normal')
     const morphed = new Vector3(
@@ -205,7 +211,9 @@ const bakeSkinnedNormal = (() => {
         const inverse = mesh.skeleton.boneInverses[boneIndex]
         if (!bone || !inverse) continue
 
-        tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
+        const providedN = boneMatrixProvider ? boneMatrixProvider(mesh, boneIndex, mesh.skeleton) : null
+        if (providedN && providedN.elements) tempMatrix.copy(providedN)
+        else tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
         tempVec.copy(morphed).transformDirection(tempMatrix).multiplyScalar(weight)
         skinned.add(tempVec)
         skinSum += weight
@@ -226,7 +234,7 @@ const bakeSkinnedNormal = (() => {
 // preserved. No subdivision and no triangle-soup expansion: shared vertices
 // stay shared, so authored normals and UV seams survive. The caller must
 // have updated world matrices (character.updateMatrixWorld(true)) first.
-export const bakeDirectGeometry = (mesh, mirroredPose) => {
+export const bakeDirectGeometry = (mesh, mirroredPose, boneMatrixProvider) => {
   const geometry = mesh.geometry
   const posAttr = geometry.getAttribute('position')
   const normalAttr = geometry.getAttribute('normal')
@@ -242,7 +250,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
   for (let i = 0; i < count; i++) {
     let vertex
     if (isSkinned) {
-      vertex = bakeSkinnedVertex(mesh, i).applyMatrix4(mesh.matrixWorld)
+      vertex = bakeSkinnedVertex(mesh, i, boneMatrixProvider).applyMatrix4(mesh.matrixWorld)
     } else {
       vertex = new Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i))
         .applyMatrix4(mesh.matrixWorld)
@@ -252,7 +260,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
     if (normalAttr) {
       let normal
       if (isSkinned) {
-        normal = bakeSkinnedNormal(mesh, i).transformDirection(mesh.matrixWorld)
+        normal = bakeSkinnedNormal(mesh, i, boneMatrixProvider).transformDirection(mesh.matrixWorld)
       } else {
         normal = new Vector3(normalAttr.getX(i), normalAttr.getY(i), normalAttr.getZ(i))
           .transformDirection(mesh.matrixWorld)
@@ -264,6 +272,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
   let indices = geometry.index
     ? Array.from(geometry.index.array)
     : Array.from({ length: count }, (_, i) => i)
+  const srcTriCount = Math.floor(indices.length / 3)
   if (mirroredPose) {
     // Mirrored skeletons flip triangle winding (same correction mirror()
     // applies to the soup path); swapping index order keeps shared
@@ -444,12 +453,30 @@ export const bakeDirectGeometry = (mesh, mirroredPose) => {
     }
   }
 
+  // Collapse stats for double-model merge decisions: distinct welded
+  // positions (rounded) over welded vertex count -- collapsed bodies
+  // (later skeletons in merged characters) weld to a fraction of the
+  // healthy distinct count while keeping most triangles.
+  const weldedCount = weldedPositions.length / 3
+  let distinctRatio = 1
+  if (weldedCount > 0) {
+    const seen = new Set()
+    for (let i = 0; i < weldedCount; i++) {
+      const p = i * 3
+      seen.add(Math.round(weldedPositions[p] * 1000) + ',' + Math.round(weldedPositions[p + 1] * 1000) + ',' + Math.round(weldedPositions[p + 2] * 1000))
+    }
+    distinctRatio = seen.size / weldedCount
+  }
+
   return {
     positions: weldedPositions,
     normals: weldedNormals,
     tangents,
     uvs: weldedUvs,
-    indices: weldedIndices
+    indices: weldedIndices,
+    srcTriCount,
+    keptTriCount: Math.floor(weldedIndices.length / 3),
+    distinctRatio
   }
 }
 
