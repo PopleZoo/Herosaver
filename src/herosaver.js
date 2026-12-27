@@ -1806,6 +1806,72 @@ window.saveGlbExact = async () => {
   })
 
   dropCubeShells(directMeshes)
+  // Repacked shared atlas (best-of-both lesson): HF bake layout packs mesh
+  // rects into power-of-two slots (tiny kits starved, edge-adjacent rects
+  // mip-bleed). Repack islands area-proportionally into a padded
+  // 8192x4096 atlas with edge-stretched dilation. dm.colorRect holds the
+  // new island (fractions); dm.rect keeps the HF layout for the physical
+  // and emissive canvases.
+  let AW = 8192, AH = 4096
+  const atlasCanvas = document.createElement('canvas')
+  atlasCanvas.width = AW; atlasCanvas.height = AH
+  {
+    const actx = atlasCanvas.getContext('2d')
+    const SW = canvas.width, SH = canvas.height
+    const items = []
+    for (const dm of directMeshes) {
+      if (!dm.rect || !dm.baked || !dm.baked.indices || !dm.baked.indices.length) { dm.colorRect = dm.rect; continue }
+      const posA = dm.baked.positions, idxA = dm.baked.indices
+      let area = 0
+      for (let i = 0; i + 2 < idxA.length; i += 3) {
+        const a = idxA[i] * 3, b = idxA[i + 1] * 3, c = idxA[i + 2] * 3
+        const ux = posA[b] - posA[a], uy = posA[b + 1] - posA[a + 1], uz = posA[b + 2] - posA[a + 2]
+        const vx = posA[c] - posA[a], vy = posA[c + 1] - posA[a + 1], vz = posA[c + 2] - posA[a + 2]
+        area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+      }
+      items.push({ dm, area, bw: Math.max(1e-6, dm.rect[2] * SW), bh: Math.max(1e-6, dm.rect[3] * SH) })
+    }
+    const totalArea = items.reduce((sm, it) => sm + it.area, 0) || 1
+    const GUTTER = 48, MARGIN = 16
+    const usable = (AW - 2 * MARGIN) * (AH - 2 * MARGIN) * 0.92
+    let placed = null
+    for (let scale = 1; scale > 0.3 && !placed; scale *= 0.92) {
+      const sized = items.map(it => {
+        const A = usable * (it.area / totalArea) * scale
+        const aspect = it.bw / it.bh
+        return { dm: it.dm, w: Math.max(16, Math.sqrt(A * aspect)), h: Math.max(16, Math.sqrt(A / aspect)) }
+      }).sort((a2, b2) => b2.h - a2.h)
+      const tryPlaced = new Map()
+      let x = MARGIN, y = MARGIN, rowH = 0, ok = true
+      for (const s2 of sized) {
+        if (x + s2.w > AW - MARGIN) { x = MARGIN; y += rowH + GUTTER; rowH = 0 }
+        if (y + s2.h > AH - MARGIN) { ok = false; break }
+        tryPlaced.set(s2.dm, { x, y, w: s2.w, h: s2.h })
+        x += s2.w + GUTTER; rowH = Math.max(rowH, s2.h)
+      }
+      if (ok) placed = tryPlaced
+    }
+    if (placed) {
+      for (const dm of directMeshes) {
+        if (!dm.rect || !placed.has(dm)) { if (!dm.colorRect) dm.colorRect = dm.rect; continue }
+        const p2 = placed.get(dm)
+        const sx = dm.rect[0] * SW, sy = dm.rect[1] * SH, sw = Math.max(1, dm.rect[2] * SW), sh = Math.max(1, dm.rect[3] * SH)
+        const mgn = 24
+        const msrcX = Math.min(mgn, sw * 0.25), msrcY = Math.min(mgn, sh * 0.25)
+        const mdx = msrcX * (p2.w / sw), mdy = msrcY * (p2.h / sh)
+        actx.drawImage(canvas, sx + msrcX, sy + msrcY, sw - 2 * msrcX, sh - 2 * msrcY, p2.x - mdx, p2.y - mdy, p2.w + 2 * mdx, p2.h + 2 * mdy)
+        actx.drawImage(canvas, sx, sy, sw, sh, p2.x, p2.y, p2.w, p2.h)
+        dm.colorRect = [p2.x / AW, p2.y / AH, p2.w / AW, p2.h / AH]
+      }
+      console.log(`[Herosaver exact] repacked atlas: ${placed.size} islands into ${AW}x${AH}`)
+    } else {
+      AW = SW; AH = SH
+      atlasCanvas.width = AW; atlasCanvas.height = AH
+      actx.drawImage(canvas, 0, 0)
+      for (const dm of directMeshes) dm.colorRect = dm.rect
+      console.warn('[Herosaver exact] atlas repack failed, falling back to HF layout')
+    }
+  }
 
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
@@ -1858,13 +1924,13 @@ window.saveGlbExact = async () => {
   // Dominant paint per mesh (mean atlas colour, brightness-normalised):
   // entries[0] is arbitrary object-key order, and multi-paint meshes need
   // the paint that actually covers most of the surface for alpha/PBR.
-  const colorData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const colorData = atlasCanvas.getContext('2d').getImageData(0, 0, atlasCanvas.width, atlasCanvas.height).data
   const dominantPaint = (dm, entries) => {
-    if (!dm.baked.uvs || !dm.rect || !entries.length) return null
+    if (!dm.baked.uvs || !dm.colorRect || !entries.length) return null
     const { uvs, indices } = dm.baked
-    const rect = dm.rect
-    const W = canvas.width
-    const H = canvas.height
+    const rect = dm.colorRect
+    const W = AW
+    const H = AH
     let sr = 0; let sg = 0; let sb = 0; let n = 0
     const step = Math.max(3, Math.floor(indices.length / 9000) * 3)
     for (let i = 0; i + 2 < indices.length; i += step) {
@@ -1907,11 +1973,11 @@ window.saveGlbExact = async () => {
   // when there is only one paint region or no usable stops. Geometry is
   // untouched — regions only partition the index buffer.
   const splitByPaint = (dm, entries, fallbackEntry) => {
-    if (!dm.baked.uvs || !dm.rect || !entries.some(e => e.stops && e.stops.length)) return null
+    if (!dm.baked.uvs || !dm.colorRect || !entries.some(e => e.stops && e.stops.length)) return null
     const { uvs, indices } = dm.baked
-    const rect = dm.rect
-    const W = canvas.width
-    const H = canvas.height
+    const rect = dm.colorRect
+    const W = AW
+    const H = AH
     // Brightness-aware matching (combined with families-style zones):
     // raw RGB distance to paint stops (already 0-1 sRGB). The previous
     // max-normalised chroma discarded brightness and could not separate
@@ -2058,8 +2124,8 @@ window.saveGlbExact = async () => {
   // shared colour atlas sampled via KHR_texture_transform, scalar
   // metallic/roughness per paint region, no per-mesh MR/normal/occlusion
   // crops. Atlas alpha data cached once for face-sampled alpha checks.
-  const sharedColorUrl = canvas.toDataURL('image/png')
-  const atlasImageData = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const sharedColorUrl = atlasCanvas.toDataURL('image/png')
+  const atlasImageData = atlasCanvas.getContext('2d').getImageData(0, 0, atlasCanvas.width, atlasCanvas.height).data
   const meshDatas = []
   const droppedUnpainted = []
   for (const dm of directMeshes) {
@@ -2103,13 +2169,13 @@ window.saveGlbExact = async () => {
     // --- Textures: shared colour atlas (families recipe). Decals live in
     // the atlas texels and are preserved; per-mesh crops are retained
     // only for the black-rect check / disc decode below.
-    const colorEl = hasUv ? cropCanvas(canvas, dm.rect, 'color') : null
+    const colorEl = hasUv ? cropCanvas(atlasCanvas, dm.colorRect, 'color') : null
     let baseImage = null
     let baseTransform = undefined
     let croppedBase = false
     if (colorEl && !canvasIsBlack(colorEl)) {
       baseImage = sharedColorUrl
-      baseTransform = dm.rect || undefined
+      baseTransform = dm.colorRect || undefined
       croppedBase = true
     } else if (colorEl) {
       // All-black colour crop (e.g. the base disc): design lives in alpha,
@@ -2133,18 +2199,18 @@ window.saveGlbExact = async () => {
     // is 1. Sample tri UVs through the rect transform (padding pollutes
     // whole-rect means).
     let sampledAlphaMean = 255
-    if (croppedBase && dm.rect && dm.baked.uvs && dm.baked.indices.length) {
+    if (croppedBase && dm.colorRect && dm.baked.uvs && dm.baked.indices.length) {
       const { uvs, indices } = dm.baked
-      const rect = dm.rect
+      const rect = dm.colorRect
       const step = Math.max(3, Math.floor(indices.length / 3000) * 3)
       let sum = 0; let n = 0
       for (let i = 0; i + 2 < indices.length; i += step) {
         let u = 0; let v = 0
         for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
         u /= 3; v /= 3
-        const x = Math.min(canvas.width - 1, Math.max(0, Math.floor((rect[0] + u * rect[2]) * canvas.width)))
-        const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((rect[1] + v * rect[3]) * canvas.height)))
-        sum += atlasImageData[(y * canvas.width + x) * 4 + 3]; n++
+        const x = Math.min(AW - 1, Math.max(0, Math.floor((rect[0] + u * rect[2]) * AW)))
+        const y = Math.min(AH - 1, Math.max(0, Math.floor((rect[1] + v * rect[3]) * AH)))
+        sum += atlasImageData[(y * AW + x) * 4 + 3]; n++
       }
       sampledAlphaMean = n ? sum / n : 255
     }
