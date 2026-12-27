@@ -2365,14 +2365,17 @@ window.saveGlbExact = async () => {
     // the atlas texels — HF shades it with a single material. Splitting
     // it only introduces clearcoat/sheen discontinuities that read as
     // cracked plates along the jaw/beard (Eloise face: 9 regions).
-    // Body meshes (bodyLower/bodyUpper) likewise stay unsplit: colour-
-    // matched zones speckle the neck collar into faceted checker plates
-    // (families comparison); breast plates/straps live on the chest mesh,
-    // which does split.
+    // Body meshes (bodyLower/bodyUpper) split since iter14: they stayed
+    // unsplit while colour-only matching speckled the neck collar, but
+    // physical-vector scoring (iter13) assigns their zones as accurately
+    // as the chest mesh's, and a single dominant material misrenders the
+    // lateral torso (e.g. Eloise bodyUpper took Nosferatu cloth over the
+    // whole upper body where families carries metallic Charcoal zones).
+    // The 25% coherence gate still rejects a speckled split wholesale.
     // Jaw/head-adjacent kits (k_11/k_12/k_22/k_29/k_30/k_31) also stay
     // unsplit: regrouping their small tris speckles paint scalars into
     // sawtooth facets along the chin/jaw collar (verified on combined7).
-    const isFace = dm.name === 'face' || dm.name === 'faceUpper' || dm.name === 'bodyUpper' || dm.name === 'bodyLower' || ['k_11', 'k_12', 'k_22', 'k_29', 'k_30', 'k_31'].includes(dm.name)
+    const isFace = dm.name === 'face' || dm.name === 'faceUpper' || ['k_11', 'k_12', 'k_22', 'k_29', 'k_30', 'k_31'].includes(dm.name)
     if (!isEye && !isTeeth && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
