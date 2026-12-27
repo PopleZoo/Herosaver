@@ -1873,6 +1873,32 @@ window.saveGlbExact = async () => {
     }
   }
 
+  // Weld coincident-vertex normals per mesh (<=45deg gate): authored bake
+  // normals disagree at prim/UV seams, which reads as facet teeth on
+  // armour/straps in HDRI. Averaging seam copies where they already
+  // roughly agree restores smooth specular flow; sharp-edge groups
+  // spanning >45deg keep authored normals.
+  for (const dm of directMeshes) {
+    const baked = dm.baked
+    if (!baked || !baked.normals || !baked.positions) continue
+    const posA = baked.positions, nrmA = baked.normals
+    const groups = new Map()
+    for (let vi = 0; vi < posA.length / 3; vi++) {
+      const k = posA[vi * 3].toFixed(3) + ',' + posA[vi * 3 + 1].toFixed(3) + ',' + posA[vi * 3 + 2].toFixed(3)
+      let g = groups.get(k); if (!g) { g = []; groups.set(k, g) } g.push(vi)
+    }
+    for (const g of groups.values()) {
+      if (g.length < 2) continue
+      let mx = 0, my = 0, mz = 0
+      for (const vi of g) { const l = Math.hypot(nrmA[vi * 3], nrmA[vi * 3 + 1], nrmA[vi * 3 + 2]) || 1; mx += nrmA[vi * 3] / l; my += nrmA[vi * 3 + 1] / l; mz += nrmA[vi * 3 + 2] / l }
+      const ml = Math.hypot(mx, my, mz); if (!ml) continue
+      mx /= ml; my /= ml; mz /= ml
+      let ok = true
+      for (const vi of g) { const l = Math.hypot(nrmA[vi * 3], nrmA[vi * 3 + 1], nrmA[vi * 3 + 2]) || 1; if ((nrmA[vi * 3] / l) * mx + (nrmA[vi * 3 + 1] / l) * my + (nrmA[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
+      if (!ok) continue
+      for (const vi of g) { nrmA[vi * 3] = mx; nrmA[vi * 3 + 1] = my; nrmA[vi * 3 + 2] = mz }
+    }
+  }
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
   const meshStats = dm => {
@@ -2009,14 +2035,36 @@ window.saveGlbExact = async () => {
       const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
       const o = (y * W + x) * 4
       const colN = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
+      // Physical-metalness gate: families zones are authoritative on metal
+      // coverage; colour alone misassigns dark metal plates to cloth paints
+      // (plates render near-black). Sample physical G at the same tri UV
+      // (HF layout rect) and restrict candidates to metal paints when the
+      // texel is metallic, to non-metal paints when it is not.
+      let metalness = -1
+      if (physicalPixels && dm.rect) {
+        const pau = dm.rect[0] + (u / 3) * dm.rect[2]
+        const pav = dm.rect[1] + (v / 3) * dm.rect[3]
+        const px2 = Math.min(pw - 1, Math.max(0, Math.floor(pau * pw)))
+        const py2 = Math.min(ph - 1, Math.max(0, Math.floor(pav * ph)))
+        metalness = physicalPixels[(py2 * pw + px2) * 4 + 1] / 255
+      }
+      const isMetalEntry = e => (e.metallic >= 0.8 || e.surface === 'metal')
       let best = null
       let bestD = Infinity
-      entries.forEach((e, ei) => {
-        for (const sn of stopsN[ei]) {
-          const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
-          if (d < bestD) { bestD = d; best = e }
-        }
-      })
+      const searchEntries = (gated) => {
+        entries.forEach((e, ei) => {
+          if (gated && metalness >= 0) {
+            if (metalness >= 0.55 && !isMetalEntry(e)) return
+            if (metalness <= 0.30 && isMetalEntry(e)) return
+          }
+          for (const sn of stopsN[ei]) {
+            const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
+            if (d < bestD) { bestD = d; best = e }
+          }
+        })
+      }
+      searchEntries(true)
+      if (!best) searchEntries(false)
       // Unmatched texels (padding, shaded/decal areas) take the dominant
       // paint instead of whichever stop happens to be nearest.
       triEntry[t] = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
