@@ -46,7 +46,7 @@ test('N=2 primary is the largest pre-bake face; duplicates drop, uniques keep', 
     rec('chestOuter', 'skel:B', { srcTris: 3894, keptTris: 3894, distinctRatio: 0.79 }),
     rec('face', 'skel:A', { srcTris: 16832, keptTris: 16832 }),
     rec('bodyUpper', 'skel:A', { srcTris: 12794, keptTris: 12794, distinctRatio: 0.84 }),
-    rec('staticProp', 'static'),
+    rec('staticProp', 'static')
   ]
   const plan = planMerge(records)
   assert.equal(plan.primaryKey, 'skel:A')
@@ -63,7 +63,7 @@ test('N=3 keeps uniques from all models, primary duplicates only', () => {
     rec('face', 'skel:B', { srcTris: 900 }),
     rec('coat', 'skel:B', { srcTris: 200, distinctRatio: 0.9 }),
     rec('face', 'skel:C', { srcTris: 800 }),
-    rec('hat', 'skel:C', { srcTris: 200, distinctRatio: 0.9 }),
+    rec('hat', 'skel:C', { srcTris: 200, distinctRatio: 0.9 })
   ]
   const plan = planMerge(records)
   assert.equal(plan.primaryKey, 'skel:A')
@@ -78,7 +78,7 @@ test('offset duplicates are kept as union models; coincident duplicates drop', (
     rec('face', 'skel:B', { srcTris: 9000, cenX: 1.5, cenZ: 0.7 }),
     rec('bodyUpper', 'skel:B', { srcTris: 5000, keptTris: 2000, cenX: 1.5, cenZ: 0.7 }),
     rec('face', 'skel:C', { srcTris: 8000, cenX: 0.05, cenZ: 0.05 }),
-    rec('coat', 'skel:B', { srcTris: 200, distinctRatio: 0.9, cenX: 1.5, cenZ: 0.7 }),
+    rec('coat', 'skel:B', { srcTris: 200, distinctRatio: 0.9, cenX: 1.5, cenZ: 0.7 })
   ]
   const plan = planMerge(records)
   assert.equal(plan.primaryKey, 'skel:A')
@@ -93,12 +93,12 @@ test('primary tie-breaks: total tris, then first appearance', () => {
     rec('face', 'skel:A', { srcTris: 100 }),
     rec('bodyUpper', 'skel:A', { srcTris: 100 }),
     rec('face', 'skel:B', { srcTris: 100 }),
-    rec('bodyUpper', 'skel:B', { srcTris: 300 }),
+    rec('bodyUpper', 'skel:B', { srcTris: 300 })
   ]
   assert.equal(planMerge(tieTotal).primaryKey, 'skel:B')
   const tieAll = [
     rec('face', 'skel:A', { srcTris: 100 }),
-    rec('face', 'skel:B', { srcTris: 100 }),
+    rec('face', 'skel:B', { srcTris: 100 })
   ]
   assert.equal(planMerge(tieAll).primaryKey, 'skel:A')
   const groups = groupBySkeleton(tieAll)
@@ -110,7 +110,7 @@ test('k_ kits and static meshes are kept from later models', () => {
     rec('face', 'skel:A', { srcTris: 1000 }),
     rec('k_4', 'skel:A', { srcTris: 10 }),
     rec('k_4', 'skel:B', { srcTris: 10 }),
-    rec('loose', 'static', { srcTris: 5 }),
+    rec('loose', 'static', { srcTris: 5 })
   ]
   const plan = planMerge(records)
   assert.deepEqual(plan.keep, [0, 1, 2, 3])
@@ -123,7 +123,7 @@ test('collapsed non-primary meshes drop; unnamed kept only below threshold', () 
     rec('uniqueCoat', 'skel:B', { srcTris: 500, distinctRatio: 0.3 }),
     rec('mesh_7', 'skel:B', { srcTris: 100, distinctRatio: 0.2 }),
     rec('mesh_8', 'skel:B', { srcTris: 100, distinctRatio: 0.85 }),
-    rec('healthyUnique', 'skel:B', { srcTris: 100, distinctRatio: 0.9 }),
+    rec('healthyUnique', 'skel:B', { srcTris: 100, distinctRatio: 0.9 })
   ]
   const plan = planMerge(records)
   assert.deepEqual(plan.keep, [0, 3, 4])
@@ -134,7 +134,7 @@ test('collapsed non-primary meshes drop; unnamed kept only below threshold', () 
 test('primary group meshes are kept even when their collapse ratio is high', () => {
   const records = [
     rec('face', 'skel:A', { srcTris: 1000, distinctRatio: 0.2 }),
-    rec('face', 'skel:B', { srcTris: 100, distinctRatio: 0.9 }),
+    rec('face', 'skel:B', { srcTris: 100, distinctRatio: 0.9 })
   ]
   const plan = planMerge(records)
   assert.equal(plan.primaryKey, 'skel:A')

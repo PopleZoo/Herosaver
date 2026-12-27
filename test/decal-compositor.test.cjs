@@ -45,7 +45,11 @@ test('colour decal stays within its assigned rectangle and maps the full edge sp
 test('additive emissive preserves atlas RGB and alpha, ignores zero, and clamps overlaps', () => {
   const data = blank(1, 1, [200, 10, 50, 255])
   const result = compositeDecalPixels({
-    data, width: 1, height: 1, additive: true, rects: { chest: [0, 0, 1, 1] },
+    data,
+    width: 1,
+    height: 1,
+    additive: true,
+    rects: { chest: [0, 0, 1, 1] },
     targets: [target('chest_emissive', [0, 0, 0, 255]), target('chest_emissive', [100, 80, 250, 128]), target('chest_emissive', [100, 200, 20, 255])]
   })
   assert.deepEqual(at(data, 1, 0, 0), [255, 250, 195, 255])
@@ -65,7 +69,10 @@ test('emissive placement covers all four atlas boundaries', () => {
 test('unmatched names are case sensitive and invalid rectangles or images do not count as composited', () => {
   const data = blank(2, 2)
   const stats = compositeDecalPixels({
-    data, width: 2, height: 2, rects: { Face: [0, 0, 1.1, 1], chest: [0, 0, 1, 1] },
+    data,
+    width: 2,
+    height: 2,
+    rects: { Face: [0, 0, 1.1, 1], chest: [0, 0, 1, 1] },
     targets: [target('face_color', [255, 0, 0, 255]), target('chest_color', [], 1, 1)]
   })
   assert.deepEqual(stats.unmatched, ['face_color'])

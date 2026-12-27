@@ -269,7 +269,7 @@ export const bakeDirectGeometry = (mesh, mirroredPose, boneMatrixProvider) => {
     }
   }
 
-  let indices = geometry.index
+  const indices = geometry.index
     ? Array.from(geometry.index.array)
     : Array.from({ length: count }, (_, i) => i)
   const srcTriCount = Math.floor(indices.length / 3)
