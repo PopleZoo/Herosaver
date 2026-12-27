@@ -1967,6 +1967,31 @@ window.saveGlbExact = async () => {
         }
       }
     }
+    // Adjacency majority smoothing (families-style zones): per-triangle
+    // assignment speckles at paint boundaries (plates/clasps/chin facets).
+    // 3 conservative passes: flip a tri only when >=3 neighbours share
+    // another paint and that count exceeds own-paint neighbours by >2.
+    for (let pass = 0; pass < 3; pass++) {
+      const next = triEntry.slice()
+      let flips = 0
+      for (let t = 0; t < triCount; t++) {
+        const nb = triNeighbours[t]
+        if (nb.length < 3) continue
+        const counts = new Map()
+        for (const x of nb) counts.set(triEntry[x], (counts.get(triEntry[x]) || 0) + 1)
+        const own = triEntry[t]
+        const ownCnt = counts.get(own) || 0
+        let bestOther = null; let bestCnt = 0
+        for (const [e, c] of counts) {
+          if (e !== own && c > bestCnt) { bestOther = e; bestCnt = c }
+        }
+        if (bestOther && bestCnt >= 3 && bestCnt > ownCnt + 2) {
+          next[t] = bestOther; flips++
+        }
+      }
+      for (let t = 0; t < triCount; t++) triEntry[t] = next[t]
+      if (!flips) break
+    }
     // Speckle cleanup: tiny same-paint components are colour-matcher
     // noise, not paint regions (e.g. Expensive Black Leather tris
     // scattered through the Nosferatu chest flap render as bright
@@ -2153,7 +2178,10 @@ window.saveGlbExact = async () => {
     // matched zones speckle the neck collar into faceted checker plates
     // (families comparison); breast plates/straps live on the chest mesh,
     // which does split.
-    const isFace = dm.name === 'face' || dm.name === 'faceUpper' || dm.name === 'bodyUpper' || dm.name === 'bodyLower'
+    // Jaw/head-adjacent kits (k_11/k_12/k_22/k_29/k_30/k_31) also stay
+    // unsplit: regrouping their small tris speckles paint scalars into
+    // sawtooth facets along the chin/jaw collar (verified on combined7).
+    const isFace = dm.name === 'face' || dm.name === 'faceUpper' || dm.name === 'bodyUpper' || dm.name === 'bodyLower' || ['k_11', 'k_12', 'k_22', 'k_29', 'k_30', 'k_31'].includes(dm.name)
     if (!isEye && !isTeeth && !isFace && entries.length > 1) {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
