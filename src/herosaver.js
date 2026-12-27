@@ -1308,7 +1308,7 @@ window.saveGlbExactV1 = async () => {
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
   character.updateMatrixWorld(true)
   const directMeshes = []
-  const bakeOneMesh = mesh => {
+  character.traverse(mesh => {
     const geometry = mesh.geometry
     if (!geometry || !(geometry.attributes && geometry.attributes.position)) return
     let baked
@@ -1337,48 +1337,7 @@ window.saveGlbExactV1 = async () => {
       max,
       volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2])
     })
-  }
-  // Double-model characters merge two bodies (two skeletons) into one
-  // character. HF only updates the active skeleton per frame, so baking
-  // both sets in one pass reads the second skeleton's stale bone
-  // matrices and collapses its verts. Instead: hide everything except
-  // one model's meshes (attachments follow their mesh's skeleton), let
-  // HF update that skeleton for a few frames, bake it, then repeat per
-  // model and combine all baked meshes (textures come from the shared
-  // atlas bake above; rects are per-mesh-instance via uvPosScl).
-  const meshList = []
-  character.traverse(mesh => {
-    const geometry = mesh.geometry
-    if (geometry && geometry.attributes && geometry.attributes.position) meshList.push(mesh)
   })
-  const setKeyOf = mesh => {
-    try {
-      const sk = mesh.skeleton
-      if (sk && sk.bones && sk.bones[0] && sk.bones[0].uuid) return 'skel:' + sk.bones[0].uuid
-    } catch (e) {}
-    return 'static'
-  }
-  const keyByMesh = new Map(meshList.map(m => [m, setKeyOf(m)]))
-  const setKeys = [...new Set(meshList.map(m => keyByMesh.get(m)).filter(k => k !== 'static'))]
-  if (setKeys.length > 1) {
-    console.log(`[Herosaver] double-model detected (${setKeys.length} skeletons) - baking each model separately with the other hidden`)
-    const prevVisible = new Map(meshList.map(m => [m, m.visible]))
-    for (const sk of setKeys) {
-      for (const m of meshList) m.visible = (keyByMesh.get(m) === sk || keyByMesh.get(m) === 'static')
-      await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))))
-      try { CK.scene.updateMatrixWorld(true) } catch (e) {}
-      character.updateMatrixWorld(true)
-      for (const mesh of meshList) {
-        const k = keyByMesh.get(mesh)
-        if (k !== sk && k !== 'static') continue
-        if (k === 'static' && sk !== setKeys[0]) continue
-        bakeOneMesh(mesh)
-      }
-    }
-    for (const m of meshList) m.visible = prevVisible.get(m) !== false
-  } else {
-    for (const mesh of meshList) bakeOneMesh(mesh)
-  }
 
   dropCubeShells(directMeshes)
 
@@ -1837,7 +1796,7 @@ window.saveGlbExact = async () => {
   // Collect meshes exactly as they are in the scene (index/UVs verbatim).
   character.updateMatrixWorld(true)
   const directMeshes = []
-  const bakeOneMesh = mesh => {
+  character.traverse(mesh => {
     const geometry = mesh.geometry
     if (!geometry || !(geometry.attributes && geometry.attributes.position)) return
     let baked
@@ -1866,48 +1825,7 @@ window.saveGlbExact = async () => {
       max,
       volume: (max[0] - min[0]) * (max[1] - min[1]) * (max[2] - min[2])
     })
-  }
-  // Double-model characters merge two bodies (two skeletons) into one
-  // character. HF only updates the active skeleton per frame, so baking
-  // both sets in one pass reads the second skeleton's stale bone
-  // matrices and collapses its verts. Instead: hide everything except
-  // one model's meshes (attachments follow their mesh's skeleton), let
-  // HF update that skeleton for a few frames, bake it, then repeat per
-  // model and combine all baked meshes (textures come from the shared
-  // atlas bake above; rects are per-mesh-instance via uvPosScl).
-  const meshList = []
-  character.traverse(mesh => {
-    const geometry = mesh.geometry
-    if (geometry && geometry.attributes && geometry.attributes.position) meshList.push(mesh)
   })
-  const setKeyOf = mesh => {
-    try {
-      const sk = mesh.skeleton
-      if (sk && sk.bones && sk.bones[0] && sk.bones[0].uuid) return 'skel:' + sk.bones[0].uuid
-    } catch (e) {}
-    return 'static'
-  }
-  const keyByMesh = new Map(meshList.map(m => [m, setKeyOf(m)]))
-  const setKeys = [...new Set(meshList.map(m => keyByMesh.get(m)).filter(k => k !== 'static'))]
-  if (setKeys.length > 1) {
-    console.log(`[Herosaver] double-model detected (${setKeys.length} skeletons) - baking each model separately with the other hidden`)
-    const prevVisible = new Map(meshList.map(m => [m, m.visible]))
-    for (const sk of setKeys) {
-      for (const m of meshList) m.visible = (keyByMesh.get(m) === sk || keyByMesh.get(m) === 'static')
-      await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(res))))
-      try { CK.scene.updateMatrixWorld(true) } catch (e) {}
-      character.updateMatrixWorld(true)
-      for (const mesh of meshList) {
-        const k = keyByMesh.get(mesh)
-        if (k !== sk && k !== 'static') continue
-        if (k === 'static' && sk !== setKeys[0]) continue
-        bakeOneMesh(mesh)
-      }
-    }
-    for (const m of meshList) m.visible = prevVisible.get(m) !== false
-  } else {
-    for (const mesh of meshList) bakeOneMesh(mesh)
-  }
 
   dropCubeShells(directMeshes)
   // Repacked shared atlas (best-of-both lesson): HF bake layout packs mesh
