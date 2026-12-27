@@ -720,12 +720,40 @@ const compositePartDecals = async (type, canvas, layout, additive = false, preRe
 // collapsed non-primary meshes, keep static/k_/healthy-unique clothing
 // from all models. Single-skeleton characters are untouched.
 const dropDoubleModelDuplicates = directMeshes => {
+  // Assign every mesh to a model group: own skeleton bone0 uuid, else the
+  // group of the nearest ancestor bone (static accessories parented to a
+  // model's bones belong to that model -- keeping them as 'static' left
+  // dropped models' eyes/fingers floating in merged exports).
+  const boneGroup = new Map()
+  const groupRoot = new Map()
+  for (const dm of directMeshes) {
+    const sk = dm.mesh && dm.mesh.skeleton
+    if (!sk || !sk.bones || !sk.bones[0]) continue
+    const key = 'skel:' + sk.bones[0].uuid
+    if (!groupRoot.has(key) && sk.bones[0].matrixWorld) {
+      const e = sk.bones[0].matrixWorld.elements
+      groupRoot.set(key, [e[12], e[14]])
+    }
+    for (const b of sk.bones) if (b && b.uuid && !boneGroup.has(b.uuid)) boneGroup.set(b.uuid, key)
+  }
+  const groupOf = dm => {
+    const own = skeletonKeyOf(dm)
+    if (own !== 'static') return own
+    let cur = dm.mesh && dm.mesh.parent
+    while (cur) {
+      if (cur.uuid && boneGroup.has(cur.uuid)) return boneGroup.get(cur.uuid)
+      cur = cur.parent
+    }
+    return 'static'
+  }
   const records = directMeshes.map(dm => ({
     name: dm.name,
-    skeletonKey: skeletonKeyOf(dm),
+    skeletonKey: groupOf(dm),
     srcTris: dm.baked.srcTriCount,
     keptTris: dm.baked.keptTriCount,
-    distinctRatio: dm.baked.distinctRatio
+    distinctRatio: dm.baked.distinctRatio,
+    cenX: dm.min && dm.max ? (dm.min[0] + dm.max[0]) / 2 : undefined,
+    cenZ: dm.min && dm.max ? (dm.min[2] + dm.max[2]) / 2 : undefined
   }))
   const plan = planMerge(records)
   const dropSet = new Set(plan.drop.map(d => d.index))
@@ -740,6 +768,9 @@ const dropDoubleModelDuplicates = directMeshes => {
   for (let i = directMeshes.length - 1; i >= 0; i--) {
     if (dropSet.has(i)) directMeshes.splice(i, 1)
   }
+  // No root compensation (iter27 reverted): offset models keep their HF
+  // side-by-side positions as a faithful union (planMerge keeps offset
+  // duplicates); coincident duplicates were merged above.
 }
 
 const dropCubeShells = directMeshes => {

@@ -97,8 +97,11 @@ const choosePrimaryGroup = groups => {
 //  - primary group: everything kept;
 //  - static (skeleton-less) records: always kept;
 //  - k_ kit meshes from later models: always kept;
-//  - later-model duplicate-name non-kit meshes: dropped (z-fighting
-//    collapsed duplicates of the primary bodies);
+//  - later-model duplicate-name non-kit meshes: dropped only when
+//    coincident with the primary counterpart (centre within 0.3 XZ --
+//    z-fighting collapsed duplicates); offset duplicates are kept as
+//    union models at their own HF positions (side-by-side doubles/
+//    triples), bypassing the collapse drop below;
 //  - collapsed non-primary meshes (collapseRatio > threshold):
 //    dropped, including unnamed/synthesized ones -- an unnamed mesh is
 //    kept only while it is below the collapse threshold;
@@ -119,13 +122,28 @@ const planMerge = (records, opts = {}) => {
   const primaryNames = new Set(
     (groups.get(primaryKey) || []).map(m => m.rec.name).filter(n => n && !isSynthesizedName(n))
   )
+  const primaryCenByName = new Map()
+  for (const m of (groups.get(primaryKey) || [])) {
+    const r = m.rec
+    if (r.name && !primaryCenByName.has(r.name) && Number.isFinite(r.cenX) && Number.isFinite(r.cenZ)) {
+      primaryCenByName.set(r.name, [r.cenX, r.cenZ])
+    }
+  }
   let staticKept = 0
+  let offsetKept = 0
   records.forEach((rec, index) => {
     const key = skeletonKeyOf(rec)
     if (key === 'static') { keep.push(index); staticKept++; return }
     if (key === primaryKey) { keep.push(index); return }
     const name = rec.name || ''
     if (name.startsWith('k_')) { keep.push(index); return }
+    if (!isSynthesizedName(name) && primaryNames.has(name)) {
+      const pc = primaryCenByName.get(name)
+      if (pc && Number.isFinite(rec.cenX) && Number.isFinite(rec.cenZ) &&
+          Math.hypot(rec.cenX - pc[0], rec.cenZ - pc[1]) > 0.3) {
+        keep.push(index); offsetKept++; return
+      }
+    }
     const cr = collapseRatio(rec)
     if (cr > threshold) {
       drop.push({ index, name, reason: `collapsed non-primary (collapse ${cr.toFixed(2)} > ${threshold})` })
@@ -142,7 +160,8 @@ const planMerge = (records, opts = {}) => {
     `double-model merge: ${skelKeys.length} skeleton groups [${skelKeys.map(k => k.slice(0, 13)).join(', ')}], ` +
     `primary=${String(primaryKey).slice(0, 13)}, kept=${keep.length}, dropped=${drop.length}` +
     (droppedNames.length ? ` (${droppedNames.join(', ')})` : '') +
-    (staticKept ? `, static-kept=${staticKept}` : '')
+    (staticKept ? `, static-kept=${staticKept}` : '') +
+    (offsetKept ? `, offset-kept=${offsetKept}` : '')
   )
   for (const d of drop) reasons.push(`dropped "${d.name || '(unnamed)'}" [${d.reason}]`)
   return { primaryKey, groups: [...groups.keys()], keep, drop, reasons }

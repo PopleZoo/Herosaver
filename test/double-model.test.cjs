@@ -71,6 +71,23 @@ test('N=3 keeps uniques from all models, primary duplicates only', () => {
   assert.deepEqual(plan.drop.map(d => d.index), [2, 4])
 })
 
+test('offset duplicates are kept as union models; coincident duplicates drop', () => {
+  const records = [
+    rec('face', 'skel:A', { srcTris: 16832, cenX: 0, cenZ: 0 }),
+    rec('bodyUpper', 'skel:A', { srcTris: 5000, cenX: 0, cenZ: 0 }),
+    rec('face', 'skel:B', { srcTris: 9000, cenX: 1.5, cenZ: 0.7 }),
+    rec('bodyUpper', 'skel:B', { srcTris: 5000, keptTris: 2000, cenX: 1.5, cenZ: 0.7 }),
+    rec('face', 'skel:C', { srcTris: 8000, cenX: 0.05, cenZ: 0.05 }),
+    rec('coat', 'skel:B', { srcTris: 200, distinctRatio: 0.9, cenX: 1.5, cenZ: 0.7 }),
+  ]
+  const plan = planMerge(records)
+  assert.equal(plan.primaryKey, 'skel:A')
+  // B bodies offset >0.3 from A counterparts: kept (union), even though
+  // B bodyUpper is collapsed; C face coincident with A: dropped.
+  assert.deepEqual(plan.keep, [0, 1, 2, 3, 5])
+  assert.deepEqual(plan.drop.map(d => d.index), [4])
+})
+
 test('primary tie-breaks: total tris, then first appearance', () => {
   const tieTotal = [
     rec('face', 'skel:A', { srcTris: 100 }),
