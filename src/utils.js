@@ -122,18 +122,8 @@ const bakeSkinnedVertex = (() => {
         const inverse = mesh.skeleton.boneInverses[boneIndex]
         if (!bone || !inverse) continue
 
-        // Prefer HF's posed boneMatrices (what its shader reads via
-        // boneTexture): on double-model characters the second skeleton's
-        // bone.matrixWorld can be stale at bake time even after a scene
-        // update, collapsing its vertices into degenerate drops.
-        const bmArr = mesh.skeleton.boneMatrices
-        let usedBoneMatrices = false
-        if (bmArr && bmArr.length >= (boneIndex + 1) * 16) {
-          let sAbs = 0
-          for (let k = 0; k < 16; k++) sAbs += Math.abs(bmArr[boneIndex * 16 + k])
-          if (sAbs > 1e-6) { tempMatrix.fromArray(bmArr, boneIndex * 16); usedBoneMatrices = true }
-        }
-        if (!usedBoneMatrices) tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
+        // boneMatrix = boneWorld * boneInverse (mirrors what the shader reads from boneTexture)
+        tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
         tempVec.copy(morphed).applyMatrix4(tempMatrix).multiplyScalar(weight)
         skinned.add(tempVec)
         skinSum += weight
@@ -215,14 +205,7 @@ const bakeSkinnedNormal = (() => {
         const inverse = mesh.skeleton.boneInverses[boneIndex]
         if (!bone || !inverse) continue
 
-        const bmArrN = mesh.skeleton.boneMatrices
-        let usedBoneMatricesN = false
-        if (bmArrN && bmArrN.length >= (boneIndex + 1) * 16) {
-          let sAbsN = 0
-          for (let k = 0; k < 16; k++) sAbsN += Math.abs(bmArrN[boneIndex * 16 + k])
-          if (sAbsN > 1e-6) { tempMatrix.fromArray(bmArrN, boneIndex * 16); usedBoneMatricesN = true }
-        }
-        if (!usedBoneMatricesN) tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
+        tempMatrix.multiplyMatrices(bone.matrixWorld, inverse)
         tempVec.copy(morphed).transformDirection(tempMatrix).multiplyScalar(weight)
         skinned.add(tempVec)
         skinSum += weight
