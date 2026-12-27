@@ -1873,32 +1873,6 @@ window.saveGlbExact = async () => {
     }
   }
 
-  // Weld coincident-vertex normals per mesh (<=45deg gate): authored bake
-  // normals disagree at prim/UV seams, which reads as facet teeth on
-  // armour/straps in HDRI. Averaging seam copies where they already
-  // roughly agree restores smooth specular flow; sharp-edge groups
-  // spanning >45deg keep authored normals.
-  for (const dm of directMeshes) {
-    const baked = dm.baked
-    if (!baked || !baked.normals || !baked.positions) continue
-    const posA = baked.positions, nrmA = baked.normals
-    const groups = new Map()
-    for (let vi = 0; vi < posA.length / 3; vi++) {
-      const k = posA[vi * 3].toFixed(3) + ',' + posA[vi * 3 + 1].toFixed(3) + ',' + posA[vi * 3 + 2].toFixed(3)
-      let g = groups.get(k); if (!g) { g = []; groups.set(k, g) } g.push(vi)
-    }
-    for (const g of groups.values()) {
-      if (g.length < 2) continue
-      let mx = 0, my = 0, mz = 0
-      for (const vi of g) { const l = Math.hypot(nrmA[vi * 3], nrmA[vi * 3 + 1], nrmA[vi * 3 + 2]) || 1; mx += nrmA[vi * 3] / l; my += nrmA[vi * 3 + 1] / l; mz += nrmA[vi * 3 + 2] / l }
-      const ml = Math.hypot(mx, my, mz); if (!ml) continue
-      mx /= ml; my /= ml; mz /= ml
-      let ok = true
-      for (const vi of g) { const l = Math.hypot(nrmA[vi * 3], nrmA[vi * 3 + 1], nrmA[vi * 3 + 2]) || 1; if ((nrmA[vi * 3] / l) * mx + (nrmA[vi * 3 + 1] / l) * my + (nrmA[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
-      if (!ok) continue
-      for (const vi of g) { nrmA[vi * 3] = mx; nrmA[vi * 3 + 1] = my; nrmA[vi * 3 + 2] = mz }
-    }
-  }
   // Mean metalness/roughness over a mesh's triangles, sampled from the raw
   // physical atlas at the triangles' atlas UVs.
   const meshStats = dm => {
@@ -2019,6 +1993,7 @@ window.saveGlbExact = async () => {
     // (hammer glass vs metal: <1%) pass easily.
     const triCount = Math.floor(indices.length / 3)
     const triEntry = new Array(triCount)
+    const triColor = new Float32Array(triCount * 3)
     const triNeighbours = Array.from({ length: triCount }, () => [])
     const edgeOwner = new Map()
     const sharedEdgePairs = []
@@ -2035,11 +2010,14 @@ window.saveGlbExact = async () => {
       const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
       const o = (y * W + x) * 4
       const colN = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
-      // Physical-metalness gate: families zones are authoritative on metal
-      // coverage; colour alone misassigns dark metal plates to cloth paints
-      // (plates render near-black). Sample physical G at the same tri UV
-      // (HF layout rect) and restrict candidates to metal paints when the
-      // texel is metallic, to non-metal paints when it is not.
+      triColor[t * 3] = colN[0]; triColor[t * 3 + 1] = colN[1]; triColor[t * 3 + 2] = colN[2]
+      // Physical-metalness gate (high side only): strongly metallic
+      // texels (>=0.45) only match metal-surface paints; colour alone
+      // misassigns some dark metal zones elsewhere. The low-side gate was
+      // removed in iter12: bake metalness does not separate paints
+      // (DeepBronze plate texels sit ~0.28, Charcoal cloth ~0.33), so
+      // low-side exclusion banned true metal paints from their own zones.
+      // Zone-level correction lives in the component passes below.
       let metalness = -1
       if (physicalPixels && dm.rect) {
         const pau = dm.rect[0] + (u / 3) * dm.rect[2]
@@ -2055,7 +2033,6 @@ window.saveGlbExact = async () => {
         entries.forEach((e, ei) => {
           if (gated && metalness >= 0) {
             if (metalness >= 0.45 && !isMetalEntry(e)) return
-            if (metalness <= 0.30 && isMetalEntry(e)) return
           }
           for (const sn of stopsN[ei]) {
             const d = Math.hypot(colN[0] - sn[0], colN[1] - sn[1], colN[2] - sn[2])
@@ -2106,6 +2083,44 @@ window.saveGlbExact = async () => {
       for (let t = 0; t < triCount; t++) triEntry[t] = next[t]
       if (!flips) break
     }
+    // Small-component cleanup (best-of-both rev1 / famfixed lineage port):
+    // components <=32 tris whose outside neighbours are >=80% one other
+    // paint flip wholesale (3 rounds). Per-triangle majority smoothing
+    // alone leaves enclave patchwork on plates/straps; whole-component
+    // flips restore families-style coherent zones.
+    for (let round = 0; round < 3; round++) {
+      const visited2 = new Uint8Array(triCount)
+      const pending2 = []
+      for (let s2 = 0; s2 < triCount; s2++) {
+        if (visited2[s2]) continue
+        const entry2 = triEntry[s2]
+        const comp = []
+        const stack = [s2]
+        visited2[s2] = 1
+        while (stack.length) {
+          const cur = stack.pop()
+          comp.push(cur)
+          for (const nb of triNeighbours[cur]) {
+            if (!visited2[nb] && triEntry[nb] === entry2) { visited2[nb] = 1; stack.push(nb) }
+          }
+        }
+        if (comp.length > 32) continue
+        const compSet = new Set(comp)
+        const counts = new Map()
+        let tot = 0
+        for (const cur of comp) {
+          for (const nb of triNeighbours[cur]) {
+            if (!compSet.has(nb)) { counts.set(triEntry[nb], (counts.get(triEntry[nb]) || 0) + 1); tot++ }
+          }
+        }
+        if (!tot) continue
+        let bestEntry = null; let bestCount = -1
+        for (const [e, n] of counts) if (n > bestCount) { bestCount = n; bestEntry = e }
+        if (bestEntry && bestEntry !== entry2 && bestCount >= 0.8 * tot) pending2.push([comp, bestEntry])
+      }
+      if (!pending2.length) break
+      for (const [comp, e] of pending2) for (const cur of comp) triEntry[cur] = e
+    }
     // Speckle cleanup: tiny same-paint components are colour-matcher
     // noise, not paint regions (e.g. Expensive Black Leather tris
     // scattered through the Nosferatu chest flap render as bright
@@ -2144,6 +2159,51 @@ window.saveGlbExact = async () => {
       }
       for (const [comp, e] of pending) for (const cur of comp) triEntry[cur] = e
     }
+    // Component-median reassignment (plate protection, exporter form;
+    // famfixed/rev1 lineage port): families zones are coherent paint
+    // areas, not per-texel noise. A component (>=12 tris) whose MEAN
+    // texel colour is clearly closer to another paint's stops than to
+    // its assigned paint is a misassigned zone -- e.g. breast plates
+    // colour-matched to Charcoal cloth and smoothing-eroded, rendering
+    // near-black instead of dull metal. Flip whole components on a clear
+    // margin (best < 0.8 * current and best < 0.35 matcher threshold);
+    // legit cloth/leather zones stay since their mean texels sit closest
+    // to their own stops. Runs both directions (metal->cloth enclaves
+    // on cloth zones flip back the same way).
+    for (let round = 0; round < 2; round++) {
+      const visited3 = new Uint8Array(triCount)
+      const pending3 = []
+      for (let s3 = 0; s3 < triCount; s3++) {
+        if (visited3[s3]) continue
+        const entry3 = triEntry[s3]
+        const comp = []
+        const stack = [s3]
+        visited3[s3] = 1
+        while (stack.length) {
+          const cur = stack.pop()
+          comp.push(cur)
+          for (const nb of triNeighbours[cur]) {
+            if (!visited3[nb] && triEntry[nb] === entry3) { visited3[nb] = 1; stack.push(nb) }
+          }
+        }
+        if (comp.length < 12) continue
+        let mr = 0, mg = 0, mb = 0
+        for (const cur of comp) { mr += triColor[cur * 3]; mg += triColor[cur * 3 + 1]; mb += triColor[cur * 3 + 2] }
+        mr /= comp.length; mg /= comp.length; mb /= comp.length
+        const distTo = e => {
+          let bd = Infinity
+          for (const sn of (e.stops || [])) { const d = Math.hypot(mr - sn[0], mg - sn[1], mb - sn[2]); if (d < bd) bd = d }
+          return bd
+        }
+        const curDist = distTo(entry3)
+        if (!isFinite(curDist)) continue
+        let bestEntry = null; let bestDist = Infinity
+        for (const e of entries) { const d = distTo(e); if (d < bestDist) { bestDist = d; bestEntry = e } }
+        if (bestEntry && bestEntry !== entry3 && bestDist < 0.35 && bestDist < curDist * 0.8) pending3.push([comp, bestEntry])
+      }
+      if (!pending3.length) break
+      for (const [comp, e] of pending3) for (const cur of comp) triEntry[cur] = e
+    }
     const byEntry = new Map()
     for (let t = 0; t < triCount; t++) {
       const entry = triEntry[t]
@@ -2165,7 +2225,9 @@ window.saveGlbExact = async () => {
       console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
-    return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+    const regs = [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+    regs.triEntry = triEntry
+    return regs
   }
 
   // Families recipe (user-verified vs official families export): ONE
@@ -2300,6 +2362,54 @@ window.saveGlbExact = async () => {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+    // Per-mesh coincident-vertex normal weld (<=45deg gate) with leather
+    // exclusion (famfixed19 port): famfixed2's chest weld smoothed prim
+    // seams, but welding leather creases degraded strap/clasp shading --
+    // restoring authored leather normals returned clasps to official
+    // families levels. Coincident groups touching leather-assigned
+    // triangles keep authored normals verbatim; other seam groups weld.
+    {
+      const baked2 = dm.baked
+      if (baked2 && baked2.normals && baked2.positions && baked2.indices && baked2.indices.length) {
+        const posA2 = baked2.positions, nrmA2 = baked2.normals, idxA2 = baked2.indices
+        const isLeatherEntry = e => !!e && (/leather/i.test(e.name || '') || /leather/i.test(e.surface || ''))
+        const meshTriEntry = regions.triEntry || null
+        const triIsLeather = t => meshTriEntry ? isLeatherEntry(meshTriEntry[t]) : isLeatherEntry(pbr)
+        const vertTris = new Map()
+        const triCount2 = Math.floor(idxA2.length / 3)
+        for (let t = 0; t < triCount2; t++) {
+          for (let c = 0; c < 3; c++) {
+            const vi = idxA2[t * 3 + c]
+            let arr = vertTris.get(vi)
+            if (!arr) { arr = []; vertTris.set(vi, arr) }
+            arr.push(t)
+          }
+        }
+        const groups2 = new Map()
+        for (let vi = 0; vi < posA2.length / 3; vi++) {
+          const k = posA2[vi * 3].toFixed(3) + ',' + posA2[vi * 3 + 1].toFixed(3) + ',' + posA2[vi * 3 + 2].toFixed(3)
+          let g = groups2.get(k); if (!g) { g = []; groups2.set(k, g) } g.push(vi)
+        }
+        for (const g of groups2.values()) {
+          if (g.length < 2) continue
+          let leatherTouch = false
+          for (const vi of g) {
+            const tl = vertTris.get(vi) || []
+            for (const t of tl) if (triIsLeather(t)) { leatherTouch = true; break }
+            if (leatherTouch) break
+          }
+          if (leatherTouch) continue
+          let mx = 0, my = 0, mz = 0
+          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; mx += nrmA2[vi * 3] / l; my += nrmA2[vi * 3 + 1] / l; mz += nrmA2[vi * 3 + 2] / l }
+          const ml = Math.hypot(mx, my, mz); if (!ml) continue
+          mx /= ml; my /= ml; mz /= ml
+          let ok = true
+          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; if ((nrmA2[vi * 3] / l) * mx + (nrmA2[vi * 3 + 1] / l) * my + (nrmA2[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
+          if (!ok) continue
+          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+        }
+      }
+    }
 
     for (const region of regions) {
       const rpbr = region.entry
