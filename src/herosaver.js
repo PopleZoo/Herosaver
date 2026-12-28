@@ -2239,52 +2239,46 @@ window.saveGlbExactV1 = async () => {
             if (leatherTouch) break
           }
           if (leatherTouch) continue
-          // Chained clustering (iter35): union coincident copies whose
-          // normals agree within 45deg pairwise, average per cluster.
-          // Gradual seams around curves (glass rim, sleeves) weld even
-          // when the whole group's span exceeds 45deg; true sharp
-          // edges stay split between clusters.
-          const parent = g.map((_, i) => i)
-          const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
-          const norms = g.map(groupNormal)
-          // Hybrid: groups spanning <=45deg from their mean weld fully
-          // (smoothest); only wider gradual seams fall through to
-          // chained clusters below.
-          {
-            let mmx = 0, mmy = 0, mmz = 0
-            for (const n of norms) { mmx += n[0]; mmy += n[1]; mmz += n[2] }
-            const mml = Math.hypot(mmx, mmy, mmz)
-            if (mml > 0) {
-              mmx /= mml; mmy /= mml; mmz /= mml
-              if (norms.every(n => n[0] * mmx + n[1] * mmy + n[2] * mmz >= 0.7071)) {
-                for (const vi of g) { nrmA2[vi * 3] = mmx; nrmA2[vi * 3 + 1] = mmy; nrmA2[vi * 3 + 2] = mmz }
-                continue
-              }
-            }
-          }
-          if (g.length <= 64) {
-            for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
-              const d = norms[i][0] * norms[j][0] + norms[i][1] * norms[j][1] + norms[i][2] * norms[j][2]
-              if (d >= 0.7071) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb }
-            }
-          } else {
-            for (let i = 1; i < g.length; i++) parent[i] = 0
-          }
-          const clusters = new Map()
-          g.forEach((vi, i) => {
-            const r = find(i)
-            if (!clusters.has(r)) clusters.set(r, [])
-            clusters.get(r).push(i)
-          })
-          for (const members of clusters.values()) {
-            if (members.length < 2) continue
-            let mx = 0, my = 0, mz = 0
-            for (const i of members) { mx += norms[i][0]; my += norms[i][1]; mz += norms[i][2] }
-            const ml = Math.hypot(mx, my, mz); if (!ml) continue
-            mx /= ml; my /= ml; mz /= ml
-            for (const i of members) { const vi = g[i]; nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
-          }
+          // Mean-gate weld (iter36 revert of iter35 chaining, which
+          // regressed seam audits): weld the whole group to its mean
+          // normal only when every copy agrees within 45deg of it.
+          let mx = 0, my = 0, mz = 0
+          for (const vi of g) { const nn2 = groupNormal(vi); mx += nn2[0]; my += nn2[1]; mz += nn2[2] }
+          const ml = Math.hypot(mx, my, mz); if (!ml) continue
+          mx /= ml; my /= ml; mz /= ml
+          let ok = true
+          for (const vi of g) { const nn2 = groupNormal(vi); if (nn2[0] * mx + nn2[1] * my + nn2[2] * mz < 0.7071) { ok = false; break } }
+          if (!ok) continue
+          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
         }
+      }
+    }
+
+    // Glass smooth normals (iter36): transparent cup surfaces render
+    // authored split normals as hard facets (face angles to ~96deg at
+    // the rim); recompute area-weighted smooth normals per position
+    // for glass-surface regions only.
+    for (const region of regions) {
+      if (!region.entry || region.entry.surface !== 'glass') continue
+      const pa = dm.baked.positions, na = dm.baked.normals, ia = region.indices
+      if (!pa || !na || !ia) continue
+      const acc = new Map()
+      for (let t = 0; t + 2 < ia.length; t += 3) {
+        const a = ia[t] * 3, b = ia[t + 1] * 3, c = ia[t + 2] * 3
+        const ux = pa[b] - pa[a], uy = pa[b + 1] - pa[a + 1], uz = pa[b + 2] - pa[a + 2]
+        const vx = pa[c] - pa[a], vy = pa[c + 1] - pa[a + 1], vz = pa[c + 2] - pa[a + 2]
+        const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+        for (const vi of [ia[t], ia[t + 1], ia[t + 2]]) {
+          const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
+          let e = acc.get(k2); if (!e) { e = [0, 0, 0]; acc.set(k2, e) }
+          e[0] += fx; e[1] += fy; e[2] += fz
+        }
+      }
+      for (let vi = 0; vi < pa.length / 3; vi++) {
+        const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
+        const e = acc.get(k2); if (!e) continue
+        const l = Math.hypot(e[0], e[1], e[2]); if (!l) continue
+        na[vi * 3] = e[0] / l; na[vi * 3 + 1] = e[1] / l; na[vi * 3 + 2] = e[2] / l
       }
     }
 
@@ -3161,52 +3155,46 @@ window.saveGlbExact = async () => {
             if (leatherTouch) break
           }
           if (leatherTouch) continue
-          // Chained clustering (iter35): union coincident copies whose
-          // normals agree within 45deg pairwise, average per cluster.
-          // Gradual seams around curves (glass rim, sleeves) weld even
-          // when the whole group's span exceeds 45deg; true sharp
-          // edges stay split between clusters.
-          const parent = g.map((_, i) => i)
-          const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
-          const norms = g.map(groupNormal)
-          // Hybrid: groups spanning <=45deg from their mean weld fully
-          // (smoothest); only wider gradual seams fall through to
-          // chained clusters below.
-          {
-            let mmx = 0, mmy = 0, mmz = 0
-            for (const n of norms) { mmx += n[0]; mmy += n[1]; mmz += n[2] }
-            const mml = Math.hypot(mmx, mmy, mmz)
-            if (mml > 0) {
-              mmx /= mml; mmy /= mml; mmz /= mml
-              if (norms.every(n => n[0] * mmx + n[1] * mmy + n[2] * mmz >= 0.7071)) {
-                for (const vi of g) { nrmA2[vi * 3] = mmx; nrmA2[vi * 3 + 1] = mmy; nrmA2[vi * 3 + 2] = mmz }
-                continue
-              }
-            }
-          }
-          if (g.length <= 64) {
-            for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
-              const d = norms[i][0] * norms[j][0] + norms[i][1] * norms[j][1] + norms[i][2] * norms[j][2]
-              if (d >= 0.7071) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb }
-            }
-          } else {
-            for (let i = 1; i < g.length; i++) parent[i] = 0
-          }
-          const clusters = new Map()
-          g.forEach((vi, i) => {
-            const r = find(i)
-            if (!clusters.has(r)) clusters.set(r, [])
-            clusters.get(r).push(i)
-          })
-          for (const members of clusters.values()) {
-            if (members.length < 2) continue
-            let mx = 0, my = 0, mz = 0
-            for (const i of members) { mx += norms[i][0]; my += norms[i][1]; mz += norms[i][2] }
-            const ml = Math.hypot(mx, my, mz); if (!ml) continue
-            mx /= ml; my /= ml; mz /= ml
-            for (const i of members) { const vi = g[i]; nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
-          }
+          // Mean-gate weld (iter36 revert of iter35 chaining, which
+          // regressed seam audits): weld the whole group to its mean
+          // normal only when every copy agrees within 45deg of it.
+          let mx = 0, my = 0, mz = 0
+          for (const vi of g) { const nn2 = groupNormal(vi); mx += nn2[0]; my += nn2[1]; mz += nn2[2] }
+          const ml = Math.hypot(mx, my, mz); if (!ml) continue
+          mx /= ml; my /= ml; mz /= ml
+          let ok = true
+          for (const vi of g) { const nn2 = groupNormal(vi); if (nn2[0] * mx + nn2[1] * my + nn2[2] * mz < 0.7071) { ok = false; break } }
+          if (!ok) continue
+          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
         }
+      }
+    }
+
+    // Glass smooth normals (iter36): transparent cup surfaces render
+    // authored split normals as hard facets (face angles to ~96deg at
+    // the rim); recompute area-weighted smooth normals per position
+    // for glass-surface regions only.
+    for (const region of regions) {
+      if (!region.entry || region.entry.surface !== 'glass') continue
+      const pa = dm.baked.positions, na = dm.baked.normals, ia = region.indices
+      if (!pa || !na || !ia) continue
+      const acc = new Map()
+      for (let t = 0; t + 2 < ia.length; t += 3) {
+        const a = ia[t] * 3, b = ia[t + 1] * 3, c = ia[t + 2] * 3
+        const ux = pa[b] - pa[a], uy = pa[b + 1] - pa[a + 1], uz = pa[b + 2] - pa[a + 2]
+        const vx = pa[c] - pa[a], vy = pa[c + 1] - pa[a + 1], vz = pa[c + 2] - pa[a + 2]
+        const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+        for (const vi of [ia[t], ia[t + 1], ia[t + 2]]) {
+          const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
+          let e = acc.get(k2); if (!e) { e = [0, 0, 0]; acc.set(k2, e) }
+          e[0] += fx; e[1] += fy; e[2] += fz
+        }
+      }
+      for (let vi = 0; vi < pa.length / 3; vi++) {
+        const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
+        const e = acc.get(k2); if (!e) continue
+        const l = Math.hypot(e[0], e[1], e[2]); if (!l) continue
+        na[vi * 3] = e[0] / l; na[vi * 3 + 1] = e[1] / l; na[vi * 3 + 2] = e[2] / l
       }
     }
 
