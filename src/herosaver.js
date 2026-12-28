@@ -1235,22 +1235,20 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
-// Glass alpha shaping (iter41): single-region glassware (wine glass)
-// must read as HeroForge glass — epoxy (HF glass renders as glossy
-// frosted solid): opaque texels at roughness 0.35 under clearcoat.
-// Any translucency (alpha < 1) shows the bowl backface triangulation
-// through the front wall as diamond shards, worse as alpha rises;
-// opaque epoxy is the closest stable match. Wine-decal
-// texels opaque, under one BLEND material.
-// Applied after fixGlassDecalTexels; non-red includes gap fills, so
-// transparency is uniform across the island and interpolation holes
-// cannot shard the backfaces.
+// Glass alpha shaping (iter41/43): single-region glassware (wine
+// glass) reads as HeroForge frosty glass — in between clear and
+// opaque epoxy: bowl/stem texels alpha ~0.65 at roughness 0.35 under
+// clearcoat, wine-decal texels opaque, single-sided material (see
+// alphaMode/doubleSide in the exporters) so backface triangulation
+// cannot show through as diamond shards. Applied after
+// fixGlassDecalTexels; non-red includes gap fills, so transparency is
+// uniform across the island.
 const shapeGlassAlpha = imageData => {
   const data = imageData.data
   for (let k = 0; k < data.length; k += 4) {
     const r = data[k], g = data[k + 1], b = data[k + 2]
     const isWine = r > 150 && g < 110 && b < 110 && r - g > 70
-    data[k + 3] = 255
+    data[k + 3] = isWine ? 255 : 165
   }
 }
 
@@ -2441,12 +2439,13 @@ window.saveGlbExactV1 = async () => {
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          // Glass regions render as opaque epoxy (iter41): HF glass is a
-          // glossy frosted solid; any alpha < 1 shows backface
-          // triangulation diamonds through the bowl wall. Texels are
-          // shaped fully opaque for single-region glassware. The
-          // crystal normal map stays dropped for glass.
-          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          // Glass regions: frosty translucent single-sided (iter43,
+          // in-between clear and opaque epoxy): shaped texel alpha
+          // (~0.65 bowl, opaque wine) under BLEND, backfaces culled so
+          // bowl triangulation cannot diamond through the front wall.
+          // The crystal normal map stays dropped for glass.
+          alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          doubleSide: surf === 'glass' ? false : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
@@ -3469,11 +3468,12 @@ window.saveGlbExact = async () => {
           // Damp sheen where the physical override raised roughness a
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
-          // Glass regions opaque epoxy (iter41): HF glass is a glossy
-          // frosted solid; alpha < 1 shows backface triangulation
-          // diamonds through the bowl wall. Texels shaped fully opaque
-          // in the island above (wine included).
-          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          // Glass regions: frosty translucent single-sided (iter43):
+          // shaped texel alpha (~0.65 bowl, opaque wine) under BLEND,
+          // backfaces culled so bowl triangulation cannot diamond
+          // through the front wall.
+          alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          doubleSide: surf === 'glass' ? false : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha

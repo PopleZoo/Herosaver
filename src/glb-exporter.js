@@ -98,7 +98,7 @@ class GlbBuilder {
   // The texture already contains the group's colors when present, so
   // baseColorFactor stays white in that case (it would multiply in).
   makeMaterial (group) {
-    const material = { name: group.name, doubleSided: true, pbrMetallicRoughness: {} }
+    const material = { name: group.name, doubleSided: group.doubleSide !== false, pbrMetallicRoughness: {} }
     if (group.image) {
       material.pbrMetallicRoughness.baseColorTexture = this.texInfo(group.image, group.imageTransform)
     } else if (group.color) {
