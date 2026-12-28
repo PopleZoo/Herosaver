@@ -1229,6 +1229,31 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
+// Glass decal band merge (iter39): a glass mesh's projected decal
+// (wine) tris are colour-assigned to a misc paint and shipped as a
+// separate prim whose boundary follows triangle edges — a sawtooth
+// ribbon. Merge misc (+ stray <1%) regions into the glass region so
+// the decal renders from texels (island wine texels, made opaque by
+// fixGlassDecalTexels) with a texture-smooth boundary; major regions
+// (hammer metal frame) stay split. Preserves regions.triEntry.
+const mergeGlassDecalRegions = regions => {
+  if (!regions || regions.length < 2) return regions
+  const glassReg = regions.find(r => r.entry && r.entry.surface === 'glass')
+  if (!glassReg) return regions
+  const total = regions.reduce((s, r) => s + r.indices.length, 0)
+  if (!total) return regions
+  const mergeable = regions.filter(r => r !== glassReg && ((r.entry && r.entry.surface === 'misc') || r.indices.length < total * 0.01))
+  if (!mergeable.length) return regions
+  const merged = new Uint32Array(glassReg.indices.length + mergeable.reduce((s, r) => s + r.indices.length, 0))
+  let o = 0
+  merged.set(glassReg.indices, o); o += glassReg.indices.length
+  for (const r of mergeable) { merged.set(r.indices, o); o += r.indices.length }
+  glassReg.indices = merged
+  const out = regions.filter(r => r === glassReg || !mergeable.includes(r))
+  out.triEntry = regions.triEntry
+  return out
+}
+
 const canvasIsBlack = el => {
   if (!el) return true
   const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
@@ -2232,6 +2257,7 @@ window.saveGlbExactV1 = async () => {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+    regions = mergeGlassDecalRegions(regions)
     // Per-mesh coincident-vertex normal weld (iter34 port from v2,
     // <=45deg gate, leather exclusion): v1 previously shipped authored
     // seam normals verbatim, giving heavy facet teeth on kit/armour
@@ -2535,7 +2561,12 @@ window.saveGlbExact = async () => {
       const sized = items.map(it => {
         const A = usable * (it.area / totalArea) * scale
         const aspect = it.bw / it.bh
-        return { dm: it.dm, w: Math.max(16, Math.sqrt(A * aspect)), h: Math.max(16, Math.sqrt(A / aspect)) }
+        let w = Math.max(16, Math.sqrt(A * aspect)), h = Math.max(16, Math.sqrt(A / aspect))
+        // Face detail floor (iter39): area-proportional islands downscale
+        // the 512px face rect to ~310px, smearing beard/makeup texel
+        // detail into a pale wash; never island a face below source size.
+        if (it.dm.name === 'face' || it.dm.name === 'faceUpper') { w = Math.max(w, it.bw); h = Math.max(h, it.bh) }
+        return { dm: it.dm, w, h }
       }).sort((a2, b2) => b2.h - a2.h)
       const tryPlaced = new Map()
       let x = MARGIN, y = MARGIN, rowH = 0, ok = true
@@ -3206,6 +3237,7 @@ window.saveGlbExact = async () => {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+    regions = mergeGlassDecalRegions(regions)
     // Per-mesh coincident-vertex normal weld (<=45deg gate) with leather
     // exclusion (famfixed19 port): famfixed2's chest weld smoothed prim
     // seams, but welding leather creases degraded strap/clasp shading --
