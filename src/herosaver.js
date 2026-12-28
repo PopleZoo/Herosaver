@@ -2226,6 +2226,10 @@ window.saveGlbExactV1 = async () => {
           const k = posA2[vi * 3].toFixed(3) + ',' + posA2[vi * 3 + 1].toFixed(3) + ',' + posA2[vi * 3 + 2].toFixed(3)
           let g = groups2.get(k); if (!g) { g = []; groups2.set(k, g) } g.push(vi)
         }
+        const groupNormal = vi => {
+          const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1
+          return [nrmA2[vi * 3] / l, nrmA2[vi * 3 + 1] / l, nrmA2[vi * 3 + 2] / l]
+        }
         for (const g of groups2.values()) {
           if (g.length < 2) continue
           let leatherTouch = false
@@ -2235,14 +2239,51 @@ window.saveGlbExactV1 = async () => {
             if (leatherTouch) break
           }
           if (leatherTouch) continue
-          let mx = 0, my = 0, mz = 0
-          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; mx += nrmA2[vi * 3] / l; my += nrmA2[vi * 3 + 1] / l; mz += nrmA2[vi * 3 + 2] / l }
-          const ml = Math.hypot(mx, my, mz); if (!ml) continue
-          mx /= ml; my /= ml; mz /= ml
-          let ok = true
-          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; if ((nrmA2[vi * 3] / l) * mx + (nrmA2[vi * 3 + 1] / l) * my + (nrmA2[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
-          if (!ok) continue
-          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+          // Chained clustering (iter35): union coincident copies whose
+          // normals agree within 45deg pairwise, average per cluster.
+          // Gradual seams around curves (glass rim, sleeves) weld even
+          // when the whole group's span exceeds 45deg; true sharp
+          // edges stay split between clusters.
+          const parent = g.map((_, i) => i)
+          const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
+          const norms = g.map(groupNormal)
+          // Hybrid: groups spanning <=45deg from their mean weld fully
+          // (smoothest); only wider gradual seams fall through to
+          // chained clusters below.
+          {
+            let mmx = 0, mmy = 0, mmz = 0
+            for (const n of norms) { mmx += n[0]; mmy += n[1]; mmz += n[2] }
+            const mml = Math.hypot(mmx, mmy, mmz)
+            if (mml > 0) {
+              mmx /= mml; mmy /= mml; mmz /= mml
+              if (norms.every(n => n[0] * mmx + n[1] * mmy + n[2] * mmz >= 0.7071)) {
+                for (const vi of g) { nrmA2[vi * 3] = mmx; nrmA2[vi * 3 + 1] = mmy; nrmA2[vi * 3 + 2] = mmz }
+                continue
+              }
+            }
+          }
+          if (g.length <= 64) {
+            for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
+              const d = norms[i][0] * norms[j][0] + norms[i][1] * norms[j][1] + norms[i][2] * norms[j][2]
+              if (d >= 0.7071) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb }
+            }
+          } else {
+            for (let i = 1; i < g.length; i++) parent[i] = 0
+          }
+          const clusters = new Map()
+          g.forEach((vi, i) => {
+            const r = find(i)
+            if (!clusters.has(r)) clusters.set(r, [])
+            clusters.get(r).push(i)
+          })
+          for (const members of clusters.values()) {
+            if (members.length < 2) continue
+            let mx = 0, my = 0, mz = 0
+            for (const i of members) { mx += norms[i][0]; my += norms[i][1]; mz += norms[i][2] }
+            const ml = Math.hypot(mx, my, mz); if (!ml) continue
+            mx /= ml; my /= ml; mz /= ml
+            for (const i of members) { const vi = g[i]; nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+          }
         }
       }
     }
@@ -3107,6 +3148,10 @@ window.saveGlbExact = async () => {
           const k = posA2[vi * 3].toFixed(3) + ',' + posA2[vi * 3 + 1].toFixed(3) + ',' + posA2[vi * 3 + 2].toFixed(3)
           let g = groups2.get(k); if (!g) { g = []; groups2.set(k, g) } g.push(vi)
         }
+        const groupNormal = vi => {
+          const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1
+          return [nrmA2[vi * 3] / l, nrmA2[vi * 3 + 1] / l, nrmA2[vi * 3 + 2] / l]
+        }
         for (const g of groups2.values()) {
           if (g.length < 2) continue
           let leatherTouch = false
@@ -3116,14 +3161,51 @@ window.saveGlbExact = async () => {
             if (leatherTouch) break
           }
           if (leatherTouch) continue
-          let mx = 0, my = 0, mz = 0
-          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; mx += nrmA2[vi * 3] / l; my += nrmA2[vi * 3 + 1] / l; mz += nrmA2[vi * 3 + 2] / l }
-          const ml = Math.hypot(mx, my, mz); if (!ml) continue
-          mx /= ml; my /= ml; mz /= ml
-          let ok = true
-          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; if ((nrmA2[vi * 3] / l) * mx + (nrmA2[vi * 3 + 1] / l) * my + (nrmA2[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
-          if (!ok) continue
-          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+          // Chained clustering (iter35): union coincident copies whose
+          // normals agree within 45deg pairwise, average per cluster.
+          // Gradual seams around curves (glass rim, sleeves) weld even
+          // when the whole group's span exceeds 45deg; true sharp
+          // edges stay split between clusters.
+          const parent = g.map((_, i) => i)
+          const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
+          const norms = g.map(groupNormal)
+          // Hybrid: groups spanning <=45deg from their mean weld fully
+          // (smoothest); only wider gradual seams fall through to
+          // chained clusters below.
+          {
+            let mmx = 0, mmy = 0, mmz = 0
+            for (const n of norms) { mmx += n[0]; mmy += n[1]; mmz += n[2] }
+            const mml = Math.hypot(mmx, mmy, mmz)
+            if (mml > 0) {
+              mmx /= mml; mmy /= mml; mmz /= mml
+              if (norms.every(n => n[0] * mmx + n[1] * mmy + n[2] * mmz >= 0.7071)) {
+                for (const vi of g) { nrmA2[vi * 3] = mmx; nrmA2[vi * 3 + 1] = mmy; nrmA2[vi * 3 + 2] = mmz }
+                continue
+              }
+            }
+          }
+          if (g.length <= 64) {
+            for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
+              const d = norms[i][0] * norms[j][0] + norms[i][1] * norms[j][1] + norms[i][2] * norms[j][2]
+              if (d >= 0.7071) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb }
+            }
+          } else {
+            for (let i = 1; i < g.length; i++) parent[i] = 0
+          }
+          const clusters = new Map()
+          g.forEach((vi, i) => {
+            const r = find(i)
+            if (!clusters.has(r)) clusters.set(r, [])
+            clusters.get(r).push(i)
+          })
+          for (const members of clusters.values()) {
+            if (members.length < 2) continue
+            let mx = 0, my = 0, mz = 0
+            for (const i of members) { mx += norms[i][0]; my += norms[i][1]; mz += norms[i][2] }
+            const ml = Math.hypot(mx, my, mz); if (!ml) continue
+            mx /= ml; my /= ml; mz /= ml
+            for (const i of members) { const vi = g[i]; nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+          }
         }
       }
     }
