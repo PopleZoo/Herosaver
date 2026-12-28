@@ -266,7 +266,7 @@ const physicalScalarOverride = (base, texel, multiBody) => {
   // (dielectric metal texels, rough texels): merged models' skirt/coat
   // segments assigned to metal paints rendered chrome stripes.
   if (base.surface === 'metal') {
-    return (tM !== null && tM < 0.5 && tR !== null && tR > 0.6)
+    return (tM !== null && tM < 0.5 && tR !== null && tR > 0.45)
       ? { metallic: tM, roughness: tR }
       : { metallic, roughness }
   }

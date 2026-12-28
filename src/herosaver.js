@@ -3057,20 +3057,40 @@ window.saveGlbExact = async () => {
     // is 1. Sample tri UVs through the rect transform (padding pollutes
     // whole-rect means).
     let sampledAlphaMean = 255
+    let sampledAlphaStd = 0
+    let islandAlphaStd = 0
     if (croppedBase && dm.colorRect && dm.baked.uvs && dm.baked.indices.length) {
       const { uvs, indices } = dm.baked
       const rect = dm.colorRect
       const step = Math.max(3, Math.floor(indices.length / 3000) * 3)
-      let sum = 0; let n = 0
+      let sum = 0; let sumSq = 0; let n = 0
       for (let i = 0; i + 2 < indices.length; i += step) {
         let u = 0; let v = 0
         for (let c = 0; c < 3; c++) { const vi = indices[i + c] * 2; u += uvs[vi]; v += uvs[vi + 1] }
         u /= 3; v /= 3
         const x = Math.min(AW - 1, Math.max(0, Math.floor((rect[0] + u * rect[2]) * AW)))
         const y = Math.min(AH - 1, Math.max(0, Math.floor((rect[1] + v * rect[3]) * AH)))
-        sum += atlasImageData[(y * AW + x) * 4 + 3]; n++
+        const av = atlasImageData[(y * AW + x) * 4 + 3]
+        sum += av; sumSq += av * av; n++
       }
       sampledAlphaMean = n ? sum / n : 255
+      if (n) sampledAlphaStd = Math.sqrt(Math.max(0, sumSq / n - sampledAlphaMean * sampledAlphaMean))
+      // Island-level alpha pattern (iter37): decal alpha art inside the
+      // island must drive opacity itself; a paint alpha factor on top
+      // (e.g. glass 0.09) washes the pattern invisible in families.
+      {
+        const ix0 = Math.max(0, Math.floor(rect[0] * AW)), iy0 = Math.max(0, Math.floor(rect[1] * AH))
+        const ix1 = Math.min(AW, Math.ceil((rect[0] + rect[2]) * AW)), iy1 = Math.min(AH, Math.ceil((rect[1] + rect[3]) * AH))
+        let isum = 0, isq = 0, inN = 0
+        for (let yy = iy0; yy < iy1; yy += 4) for (let xx = ix0; xx < ix1; xx += 4) {
+          const av = atlasImageData[(yy * AW + xx) * 4 + 3]
+          isum += av; isq += av * av; inN++
+        }
+        if (inN) {
+          const imean = isum / inN
+          islandAlphaStd = Math.sqrt(Math.max(0, isq / inN - imean * imean))
+        }
+      }
     }
     const meshAlphaLow = sampledAlphaMean < 200
     const exportUvs = dm.baked.uvs
@@ -3284,7 +3304,7 @@ window.saveGlbExact = async () => {
           // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
           // on top of already-transparent texels would double-fade.
-          alpha: (rAlpha < 0.5 && sampledAlphaMean > 200) ? rAlpha : undefined,
+          alpha: (rAlpha < 0.5 && sampledAlphaMean > 200 && sampledAlphaStd < 25 && islandAlphaStd < 25) ? rAlpha : undefined,
           extras: {
             hfSurface: rpbr.surface || undefined,
             hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
