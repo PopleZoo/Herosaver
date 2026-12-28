@@ -843,7 +843,13 @@ const collectDecalCapture = async type => {
 }
 
 const compositePartDecals = async (type, canvas, layout, additive = false, preRead = null) => {
-  const readable = preRead && preRead.length ? preRead : await collectDecalCapture(type)
+  const readableAll = preRead && preRead.length ? preRead : await collectDecalCapture(type)
+  // Face decals excluded from forced compositing (iter40): HF's colour
+  // bake already contains the face makeup decals (verified live for
+  // Masked blue faces); re-compositing the 512px forced capture over
+  // them only added smeared/garbled duplicate artwork in island
+  // corners. Projected-only decals elsewhere (wine glass) unaffected.
+  const readable = readableAll.filter(t => !/^face(Upper)?_/.test(t.key || ''))
   const ctx = canvas.getContext('2d')
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const result = compositeDecalPixels({ data: image.data, width: canvas.width, height: canvas.height, targets: readable, rects: layout.rects, additive })
@@ -1636,7 +1642,7 @@ const prepareAtlases = async () => {
     for (const [uuid, altCanvas] of altAtlases.colorByUuid.entries()) {
       const bake = bakeByColorUuid.get(uuid)
       if (!bake) continue
-      const targets = captureForcedDecalsForBake(bake, 'color')
+      const targets = captureForcedDecalsForBake(bake, 'color').filter(t => !/^face(Upper)?_/.test(t.key || ''))
       if (!targets.length) continue
       const rects = {}
       character.traverse(m => {
