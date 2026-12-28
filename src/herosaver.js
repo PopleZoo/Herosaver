@@ -1235,20 +1235,21 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
-// Glass alpha shaping (iter41/43/44/45): single-region glassware
-// (wine glass) renders as HeroForge frosty epoxy — opaque material
-// (see alphaMode in the exporters) at roughness 0.35 under clearcoat;
-// any alpha < 1 lets inner-wall triangles sort over the outer wall at
-// the lip (teeth) and backfaces diamond through the bowl. Texel alpha
-// is still shaped (wine 255, bowl 242) but ignored under the opaque
-// material; retained so re-enabling BLEND stays frosty. Applied after
-// fixGlassDecalTexels.
+// Glass alpha shaping (iter41/43/44/45/46): single-region glassware
+// (wine glass) renders as HeroForge frosty glass — outer shell
+// frosty translucent (texel alpha ~0.8, roughness 0.35, clearcoat,
+// single-sided), inner shell opaque single-sided (shell split in
+// splitGlassShellRegions): inner triangles then depth-sort behind
+// the outer wall instead of painting over it at the lip (teeth), and
+// no backface diamonds through the bowl. Wine texels opaque red on
+// the outer surface only (inner wall texels are blank). Applied
+// after fixGlassDecalTexels.
 const shapeGlassAlpha = imageData => {
   const data = imageData.data
   for (let k = 0; k < data.length; k += 4) {
     const r = data[k], g = data[k + 1], b = data[k + 2]
     const isWine = r > 150 && g < 110 && b < 110 && r - g > 70
-    data[k + 3] = isWine ? 255 : 242
+    data[k + 3] = isWine ? 255 : 204
   }
 }
 
@@ -1273,6 +1274,44 @@ const mergeGlassDecalRegions = regions => {
   for (const r of mergeable) { merged.set(r.indices, o); o += r.indices.length }
   glassReg.indices = merged
   const out = regions.filter(r => r === glassReg || !mergeable.includes(r))
+  out.triEntry = regions.triEntry
+  return out
+}
+
+// Glass shell split (iter46): split a merged glass region into outer
+// shell (face normals point away from the mesh centroid) and inner
+// shell (face normals point toward it). Outer renders frosty
+// transparent single-sided; inner renders opaque single-sided, so
+// inner-wall triangles depth-sort correctly behind the outer wall
+// instead of painting over it at the lip (transparent-pass teeth).
+// Regions keep the glass entry; region.glassInner marks the inner
+// shell for material selection. Preserves regions.triEntry.
+const splitGlassShellRegions = (regions, dm) => {
+  if (!regions || regions.length < 1 || !dm || !dm.baked || !dm.baked.positions) return regions
+  const gi = regions.findIndex(r => r.entry && r.entry.surface === 'glass')
+  if (gi < 0) return regions
+  const pa = dm.baked.positions
+  let cx = 0, cy = 0, cz = 0
+  const nv = Math.floor(pa.length / 3)
+  for (let i = 0; i < nv; i++) { cx += pa[i * 3]; cy += pa[i * 3 + 1]; cz += pa[i * 3 + 2] }
+  if (nv) { cx /= nv; cy /= nv; cz /= nv }
+  const glassReg = regions[gi]
+  const ia = glassReg.indices
+  const outerIdx = []
+  const innerIdx = []
+  for (let t = 0; t + 2 < ia.length; t += 3) {
+    const a = ia[t] * 3, b = ia[t + 1] * 3, c = ia[t + 2] * 3
+    const ux = pa[b] - pa[a], uy = pa[b + 1] - pa[a + 1], uz = pa[b + 2] - pa[a + 2]
+    const vx = pa[c] - pa[a], vy = pa[c + 1] - pa[a + 1], vz = pa[c + 2] - pa[a + 2]
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+    const tx = (pa[a] + pa[b] + pa[c]) / 3 - cx, ty = (pa[a + 1] + pa[b + 1] + pa[c + 1]) / 3 - cy, tz = (pa[a + 2] + pa[b + 2] + pa[c + 2]) / 3 - cz
+    const dot = fx * tx + fy * ty + fz * tz
+    ;(dot >= 0 ? outerIdx : innerIdx).push(ia[t], ia[t + 1], ia[t + 2])
+  }
+  if (!outerIdx.length || !innerIdx.length) return regions
+  const outerReg = { ...glassReg, indices: new Uint32Array(outerIdx), glassInner: false }
+  const innerReg = { ...glassReg, indices: new Uint32Array(innerIdx), glassInner: true }
+  const out = [...regions.slice(0, gi), outerReg, innerReg, ...regions.slice(gi + 1)]
   out.triEntry = regions.triEntry
   return out
 }
@@ -2291,6 +2330,7 @@ window.saveGlbExactV1 = async () => {
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
     regions = mergeGlassDecalRegions(regions)
+    regions = splitGlassShellRegions(regions, dm)
     // Per-mesh coincident-vertex normal weld (iter34 port from v2,
     // <=45deg gate, leather exclusion): v1 previously shipped authored
     // seam normals verbatim, giving heavy facet teeth on kit/armour
@@ -2448,13 +2488,14 @@ window.saveGlbExactV1 = async () => {
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          // Glass regions: opaque frosty epoxy (iter45): HF glass is a
-          // glossy frosted solid. Any transparency lets inner-wall
-          // triangles sort over the outer wall at the lip (teeth) and
-          // backfaces diamond through the bowl. Wine texels opaque red
-          // on the outer surface only (inner wall texels are blank).
+          // Glass regions (iter46): outer shell frosty translucent
+          // single-sided, inner shell opaque single-sided (shell split
+          // in splitGlassShellRegions) — inner wall depth-sorts behind
+          // the outer wall instead of teeth-sorting over the lip, and
+          // no backface diamonds. Wine stays outer-surface only.
           // The crystal normal map stays dropped for glass.
-          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          alphaMode: surf === 'glass' ? (region.glassInner ? undefined : 'BLEND') : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          doubleSide: surf === 'glass' ? false : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
@@ -3312,6 +3353,7 @@ window.saveGlbExact = async () => {
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
     regions = mergeGlassDecalRegions(regions)
+    regions = splitGlassShellRegions(regions, dm)
     // Per-mesh coincident-vertex normal weld (<=45deg gate) with leather
     // exclusion (famfixed19 port): famfixed2's chest weld smoothed prim
     // seams, but welding leather creases degraded strap/clasp shading --
@@ -3486,12 +3528,13 @@ window.saveGlbExact = async () => {
           // Damp sheen where the physical override raised roughness a
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
-          // Glass regions: opaque frosty epoxy (iter45): HF glass is a
-          // glossy frosted solid. Any transparency lets inner-wall
-          // triangles sort over the outer wall at the lip (teeth) and
-          // backfaces diamond through the bowl. Wine texels opaque red
-          // on the outer surface only (inner wall texels are blank).
-          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          // Glass regions (iter46): outer shell frosty translucent
+          // single-sided, inner shell opaque single-sided (shell split
+          // in splitGlassShellRegions) — inner wall depth-sorts behind
+          // the outer wall instead of teeth-sorting over the lip, and
+          // no backface diamonds. Wine stays outer-surface only.
+          alphaMode: surf === 'glass' ? (region.glassInner ? undefined : 'BLEND') : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          doubleSide: surf === 'glass' ? false : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
