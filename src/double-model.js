@@ -216,6 +216,11 @@ const islandDistanceToStops = (sampled, ents) => {
 const isWrongIsland = (sampled, ents, opts = {}) => {
   if (!opts.multiBodySkeleton) return false
   if (isAnatomyOrEyeName(opts.name)) return false
+  // Glass-surface candidates legitimately carry decal patterns whose
+  // texels differ from paint stops (wine glass etched design); filling
+  // them flat erases the decal (iter32: v1 exact kept the pattern,
+  // v2 guard flattened it to paint colour).
+  if ((ents || []).some(e => e && e.surface === 'glass')) return false
   const d = islandDistanceToStops(sampled, ents)
   return d !== null && d > WRONG_ISLAND_DIST
 }

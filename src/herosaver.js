@@ -1979,6 +1979,7 @@ window.saveGlbExactV1 = async () => {
     }
     const stopsN = entries.map(e => (e.stops || []).map(norm))
     const byEntry = new Map()
+    const triEntryAll = []
     // Coherence gate: count shared edges whose two triangles landed in
     // different regions. Patterned cloth (shirt panels) colour-matches
     // essentially randomly per triangle (60% transitions measured on
@@ -2010,6 +2011,7 @@ window.saveGlbExactV1 = async () => {
       // Unmatched texels (padding, shaded/decal areas) take the dominant
       // paint instead of whichever stop happens to be nearest.
       const entry = bestD <= 0.35 ? best : (fallbackEntry || entries[0])
+      triEntryAll.push(entry)
       let arr = byEntry.get(entry)
       if (!arr) { arr = []; byEntry.set(entry, arr) }
       arr.push(indices[i], indices[i + 1], indices[i + 2])
@@ -2036,7 +2038,9 @@ window.saveGlbExactV1 = async () => {
       console.log(`[Herosaver exact v1] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
-    return [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+    const regs = [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+    regs.triEntry = triEntryAll
+    return regs
   }
 
   const meshDatas = []
@@ -2195,6 +2199,53 @@ window.saveGlbExactV1 = async () => {
       regions = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
     }
     if (!regions) regions = [{ entry: pbr, indices: dm.baked.indices }]
+    // Per-mesh coincident-vertex normal weld (iter34 port from v2,
+    // <=45deg gate, leather exclusion): v1 previously shipped authored
+    // seam normals verbatim, giving heavy facet teeth on kit/armour
+    // seams (Masked k_6: 73% coincident pairs >30deg vs v2's 17%).
+    // Groups touching leather-assigned tris keep authored normals.
+    {
+      const baked2 = dm.baked
+      if (baked2 && baked2.normals && baked2.positions && baked2.indices && baked2.indices.length) {
+        const posA2 = baked2.positions, nrmA2 = baked2.normals, idxA2 = baked2.indices
+        const isLeatherEntry = e => !!e && (/leather/i.test(e.name || '') || /leather/i.test(e.surface || ''))
+        const meshTriEntry = regions.triEntry || null
+        const triIsLeather = t => meshTriEntry ? isLeatherEntry(meshTriEntry[t]) : isLeatherEntry(pbr)
+        const vertTris = new Map()
+        const triCount2 = Math.floor(idxA2.length / 3)
+        for (let t = 0; t < triCount2; t++) {
+          for (let c = 0; c < 3; c++) {
+            const vi = idxA2[t * 3 + c]
+            let arr = vertTris.get(vi)
+            if (!arr) { arr = []; vertTris.set(vi, arr) }
+            arr.push(t)
+          }
+        }
+        const groups2 = new Map()
+        for (let vi = 0; vi < posA2.length / 3; vi++) {
+          const k = posA2[vi * 3].toFixed(3) + ',' + posA2[vi * 3 + 1].toFixed(3) + ',' + posA2[vi * 3 + 2].toFixed(3)
+          let g = groups2.get(k); if (!g) { g = []; groups2.set(k, g) } g.push(vi)
+        }
+        for (const g of groups2.values()) {
+          if (g.length < 2) continue
+          let leatherTouch = false
+          for (const vi of g) {
+            const tl = vertTris.get(vi) || []
+            for (const t of tl) if (triIsLeather(t)) { leatherTouch = true; break }
+            if (leatherTouch) break
+          }
+          if (leatherTouch) continue
+          let mx = 0, my = 0, mz = 0
+          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; mx += nrmA2[vi * 3] / l; my += nrmA2[vi * 3 + 1] / l; mz += nrmA2[vi * 3 + 2] / l }
+          const ml = Math.hypot(mx, my, mz); if (!ml) continue
+          mx /= ml; my /= ml; mz /= ml
+          let ok = true
+          for (const vi of g) { const l = Math.hypot(nrmA2[vi * 3], nrmA2[vi * 3 + 1], nrmA2[vi * 3 + 2]) || 1; if ((nrmA2[vi * 3] / l) * mx + (nrmA2[vi * 3 + 1] / l) * my + (nrmA2[vi * 3 + 2] / l) * mz < 0.7071) { ok = false; break } }
+          if (!ok) continue
+          for (const vi of g) { nrmA2[vi * 3] = mx; nrmA2[vi * 3 + 1] = my; nrmA2[vi * 3 + 2] = mz }
+        }
+      }
+    }
 
     for (const region of regions) {
       const rpbr = region.entry

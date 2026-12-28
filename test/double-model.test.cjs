@@ -201,6 +201,11 @@ test('iter30 dedupePaintCandidates collapses identical signatures, keeps distinc
   assert.deepEqual(dedupePaintCandidates([]), [])
 })
 
+test('wrong-island guard: glass-surface candidates never fire (decal pattern kept)', () => {
+  const ents = [{ surface: 'glass', stops: [[0.95, 0.95, 0.95]] }]
+  assert.equal(isWrongIsland({ r: 120, g: 60, b: 60 }, ents, { name: 'k_0', multiBodySkeleton: true }), false)
+})
+
 test('empty input plans to nothing', () => {
   const plan = planMerge([])
   assert.deepEqual(plan.keep, [])
