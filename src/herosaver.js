@@ -712,6 +712,91 @@ const findPartDecalTargets = type => {
   return found
 }
 
+// All per-model bakes on this character (iter32): the main bake plus
+// each merged child's display bake (holder.displayChildren.*.colorBake).
+// Their liveTextures managers hold the per-model decal targets; the
+// main-bake-only probes above never see alt models' decals.
+const getDecalBakes = () => {
+  const out = []
+  try {
+    const main = getColorBake()
+    if (main) out.push({ label: 'main', bake: main })
+    const holder = window.CK && window.CK.scene && window.CK.scene.children[0] &&
+      window.CK.scene.children[0].children[3] &&
+      window.CK.scene.children[0].children[3]._partLightGroup &&
+      window.CK.scene.children[0].children[3]._partLightGroup.parent
+    const dc = (holder && holder.displayChildren) || {}
+    for (const k of Object.keys(dc)) {
+      const b = dc[k] && dc[k].colorBake
+      if (b && b !== main) out.push({ label: 'child:' + k, bake: b })
+    }
+  } catch (e) {}
+  return out
+}
+
+// Force-render one bake's per-part decal materials (including projected
+// decals, which HF's own bakePartDecals skips) into part-UV targets via
+// HF's exact bake sequence, and read the pixels back. Renderer state is
+// restored in a finally block per part (material, bake render mode,
+// render target, autoClear, temp RT disposal).
+const captureForcedDecalsForBake = (bake, type) => {
+  const out = []
+  if (!bake || typeof bake.getBakeMeshes !== 'function') return out
+  const renderer = window.CK && window.CK.renderManager && window.CK.renderManager.renderer
+  if (!renderer) return out
+  const gl = renderer.getContext()
+  let meshes = null
+  try { meshes = bake.getBakeMeshes(type) } catch (e) { return out }
+  if (!meshes) return out
+  const modded = bake.display && bake.display.modded
+  const srcRT = bake.atlasBaker && bake.atlasBaker.targetsRGBA &&
+    (bake.atlasBaker.targetsRGBA[type] || bake.atlasBaker.targetsRGBA.color)
+  if (!srcRT) return out
+  const oldTarget = renderer.getRenderTarget ? renderer.getRenderTarget() : null
+  const oldAutoClear = renderer.autoClear
+  for (const part of Object.keys(meshes)) {
+    const d = meshes[part]
+    const decalsObj = d && d.bakeMaterials && d.bakeMaterials[type + 'Decals']
+    if (!decalsObj || !Object.keys(decalsObj).length) continue
+    let size = 256
+    try { size = Math.min(1024, Math.max(16, modded.getLiveTextureSize(part) || 256)) } catch (e) {}
+    let rt = null
+    const origMat = d.material
+    try {
+      rt = srcRT.clone()
+      rt.setSize(size, size)
+      renderer.setRenderTarget(rt)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      bake.prepareBakeCamera()
+      renderer.autoClear = false
+      bake.enterBakeRender(d, d.material)
+      for (const idx of Object.keys(decalsObj).sort((a, b) => Number(a) - Number(b))) {
+        const g = decalsObj[idx]
+        if (!g) continue
+        d.material = g
+        renderer.render(window.CK.scene, bake.camera, rt, false)
+      }
+      bake.exitBakeRender(d)
+      d.material = origMat
+      const pixels = new Uint8Array(size * size * 4)
+      renderer.readRenderTargetPixels(rt, 0, 0, size, size, pixels)
+      let anyAlpha = false
+      for (let i = 3; i < pixels.length; i += 4) { if (pixels[i] > 10) { anyAlpha = true; break } }
+      if (anyAlpha) out.push({ key: part + '_' + type, width: size, height: size, pixels })
+    } catch (err) {
+      console.warn(`[Herosaver] forced ${type} decal capture failed for part "${part}":`, err)
+      try { d.material = origMat } catch (e) {}
+      try { bake.exitBakeRender(d) } catch (e) {}
+    } finally {
+      try { renderer.setRenderTarget(oldTarget) } catch (e) {}
+      try { renderer.autoClear = oldAutoClear } catch (e) {}
+      try { if (rt) { rt.dispose(); if (rt.texture) rt.texture.dispose() } } catch (e) {}
+    }
+  }
+  return out
+}
+
 // Capture live decal target pixels (probe + poll + readback). Called
 // BEFORE refreshAtlases() in prepareAtlases: the forced rebake may clear
 // or recreate the live-target container, so pixels are banked first and
@@ -723,13 +808,23 @@ const collectDecalCapture = async type => {
     await new Promise(r => requestAnimationFrame(r))
     found = findPartDecalTargets(type)
   }
-  if (!found.length) {
-    console.warn(`[Herosaver] no ${type} decal targets found after probing (see decal probe lines above)`)
-    return []
-  }
   if (!renderer) {
     console.warn(`[Herosaver] ${type} decal targets found, but the WebGL renderer is unavailable`)
     return []
+  }
+  if (!found.length) {
+    // No live decal targets on this build (hybrid slots empty; projected
+    // decals are excluded from HF's own bake targets by design). Force
+    // HF's bake sequence per part with ALL decal materials (incl.
+    // projected) and read back — iter32 probe proved this renders the
+    // decal art (e.g. wineGlassUniversal on k_0) into a part-UV target.
+    console.warn(`[Herosaver] no ${type} decal targets found after probing - forcing per-part decal bake render`)
+    try {
+      return captureForcedDecalsForBake(getColorBake(), type)
+    } catch (err) {
+      console.warn(`[Herosaver] forced ${type} decal capture failed:`, err)
+      return []
+    }
   }
   const readable = []
   for (const { key, target } of found) {
@@ -1477,6 +1572,43 @@ const prepareAtlases = async () => {
     emissiveAtlasMap: bake && bake.targetsRGBA && bake.targetsRGBA.emissive && bake.targetsRGBA.emissive.texture ? bake.targetsRGBA.emissive.texture.uuid : null
   }
   const altAtlases = collectAltAtlases(mainUuids)
+
+  // Per-model decal compositing into alt canvases (iter32): alt-model
+  // parts (wine glass etc.) never received decals because compositing
+  // only targets the main canvas at main-layout rects. Force-render
+  // each alt bake's decal materials and composite them at the rects
+  // of meshes sampling that canvas.
+  try {
+    const bakeByColorUuid = new Map()
+    for (const { bake } of getDecalBakes()) {
+      const bt = bake && bake.atlasBaker && bake.atlasBaker.targetsRGBA && bake.atlasBaker.targetsRGBA.color && bake.atlasBaker.targetsRGBA.color.texture
+      if (bt && bt.uuid) bakeByColorUuid.set(bt.uuid, bake)
+    }
+    for (const [uuid, altCanvas] of altAtlases.colorByUuid.entries()) {
+      const bake = bakeByColorUuid.get(uuid)
+      if (!bake) continue
+      const targets = captureForcedDecalsForBake(bake, 'color')
+      if (!targets.length) continue
+      const rects = {}
+      character.traverse(m => {
+        if (!m.name || rects[m.name]) return
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material
+        const u = mat && mat.uniforms
+        const t = u && u.colorAtlasMap && u.colorAtlasMap.value
+        if (!t || t.uuid !== uuid) return
+        const rv = u.uvPosScl && u.uvPosScl.value
+        const arr = rv && rv.toArray ? rv.toArray() : rv
+        if (arr && arr.length >= 4) rects[m.name] = [arr[0], arr[1], arr[2], arr[3]]
+      })
+      const actx2 = altCanvas.getContext('2d')
+      const image = actx2.getImageData(0, 0, altCanvas.width, altCanvas.height)
+      const result = compositeDecalPixels({ data: image.data, width: altCanvas.width, height: altCanvas.height, targets, rects, additive: false })
+      if (result.changedPixels) actx2.putImageData(image, 0, 0)
+      console.log(`[Herosaver] alt-atlas decals (${uuid.slice(0, 8)}): drawn=${result.drawn}, changed pixels=${result.changedPixels}`)
+    }
+  } catch (e) {
+    console.warn('[Herosaver] alt-atlas decal compositing failed:', e)
+  }
 
   return { canvas, physicalCanvas, physicalPixels, physicalRawPixels, pw, ph, emissiveCanvas, occlusionCanvas, atlasLayout, altAtlases }
 }
