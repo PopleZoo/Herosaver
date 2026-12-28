@@ -184,4 +184,91 @@ const planMerge = (records, opts = {}) => {
   return { primaryKey, groups: [...groups.keys()], keep, drop, reasons }
 }
 
-module.exports = { skeletonKeyOf, groupBySkeleton, choosePrimaryGroup, planMerge, collapseRatio }
+// Wrong-island guard (iter29r1, Masked triple-model): a mesh's
+// face-sampled texels can land on ANOTHER part's atlas island (e.g.
+// chestOuter rect collides with a face rect in the shared layout, or
+// dm.rect fell back to the primary model's layout-by-name rect), so the
+// crop shows a foreign surface instead of black -- the black-island fill
+// never fires and the prim renders plasticy/light. Firing conditions
+// (rev1, constructive Eloise safety): the sampled mean is far (>0.35
+// normalised RGB) from EVERY paint stop of the mesh AND the character
+// is multi-body-skeleton (opts.multiBodySkeleton) -- single-skeleton
+// exports (Eloise) can never fire, so their output stays identical.
+// Anatomy/eyes are excluded by name (their texels are legitimately red
+// or procedural: humanTongue/lips/teeth/eyes must never fill).
+// Entries without stops yield null distance (no fire).
+const WRONG_ISLAND_DIST = 0.35
+const isAnatomyOrEyeName = name => /teeth|tongue|lip|eye/i.test(name || '')
+const islandDistanceToStops = (sampled, ents) => {
+  if (!sampled || !ents) return null
+  let best = Infinity
+  for (const e of ents) {
+    if (!e || !e.stops) continue
+    for (const s of e.stops) {
+      if (!s || s.length < 3) continue
+      const dr = sampled.r / 255 - s[0]; const dg = sampled.g / 255 - s[1]; const db = sampled.b / 255 - s[2]
+      const d = Math.hypot(dr, dg, db)
+      if (d < best) best = d
+    }
+  }
+  return Number.isFinite(best) ? best : null
+}
+const isWrongIsland = (sampled, ents, opts = {}) => {
+  if (!opts.multiBodySkeleton) return false
+  if (isAnatomyOrEyeName(opts.name)) return false
+  const d = islandDistanceToStops(sampled, ents)
+  return d !== null && d > WRONG_ISLAND_DIST
+}
+
+// Per-instance paint candidates (iter30): merged characters carry one
+// paint table per source model (character.data.allChildren), with the
+// same paint ids meaning different paints per child. Scoring candidates
+// from every source (root + children) lets dominant/split matching pick
+// each mesh instance's own paints instead of another model's. Dedupe by
+// paint signature so single-skeleton characters (root child only)
+// produce exactly the previous candidate list.
+const dedupePaintCandidates = entries => {
+  const seen = new Set()
+  const out = []
+  for (const e of entries || []) {
+    if (!e) continue
+    const sig = [e.name || '', e.surface || '', e.roughness, e.metallic, e.sheen,
+      ...(e.stops || []).flat().map(v => Math.round(v * 255))].join('|')
+    if (seen.has(sig)) continue
+    seen.add(sig)
+    out.push(e)
+  }
+  return out
+}
+
+// Physical-texel scalar override (iter30, multi-body only): merged
+// models' garments (coat/dress/legs) are assigned paints whose def
+// scalars say metal=1/rough~0.27 while their own physical texels say
+// rough~0.8-0.94/metal<1 -- scalar-only materials render chrome-plastic
+// where HF (per-texel physical) renders matte cloth. When the character
+// is multi-body-skeleton and the paint surface is not metal, raise
+// roughness to at least the texel mean and drop metallic to the texel
+// mean when it is clearly dielectric (<0.5). Single-skeleton exports
+// (Eloise) never engage: multiBody false returns the base scalars.
+const physicalScalarOverride = (base, texel, multiBody) => {
+  const metallic = base && Number.isFinite(base.metallic) ? base.metallic : 0
+  const roughness = base && Number.isFinite(base.roughness) ? base.roughness : 0.6
+  if (!multiBody || !texel || !base) return { metallic, roughness }
+  const tR = Number.isFinite(texel.rough) ? clamp01(texel.rough) : null
+  const tM = Number.isFinite(texel.metal) ? clamp01(texel.metal) : null
+  // Metal-surface paints keep families scalars (metal 1 / rough 0.25)
+  // unless their own texels prove them cloth zones in disguise
+  // (dielectric metal texels, rough texels): merged models' skirt/coat
+  // segments assigned to metal paints rendered chrome stripes.
+  if (base.surface === 'metal') {
+    return (tM !== null && tM < 0.5 && tR !== null && tR > 0.6)
+      ? { metallic: tM, roughness: tR }
+      : { metallic, roughness }
+  }
+  return {
+    metallic: tM !== null && tM < 0.5 ? tM : metallic,
+    roughness: tR !== null ? clamp01(Math.max(roughness, tR)) : roughness
+  }
+}
+
+module.exports = { skeletonKeyOf, groupBySkeleton, choosePrimaryGroup, planMerge, collapseRatio, islandDistanceToStops, isWrongIsland, isAnatomyOrEyeName, WRONG_ISLAND_DIST, dedupePaintCandidates, physicalScalarOverride }

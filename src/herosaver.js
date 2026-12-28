@@ -7,7 +7,7 @@ import { removeCubeFromSTL } from './cube-remover'
 import { exportDirectGLB } from './glb-exporter'
 import { bakeEyesIntoAtlas } from './eye-baker'
 import { parseAtlasLayout, compositeDecalPixels } from './decal-compositor'
-import { skeletonKeyOf, planMerge } from './double-model'
+import { skeletonKeyOf, planMerge, isWrongIsland, dedupePaintCandidates, physicalScalarOverride } from './double-model'
 
 // Marker so the console can tell which bundle is actually running
 // (GitHub's raw cache can serve a stale bundle for a few minutes).
@@ -185,6 +185,8 @@ const getAtlasLayout = () => {
 // inside another part's layout rect, so bakeEyes may record a layout-rect
 // override here that collect/crop must honour instead.
 const eyeRectOverrides = new WeakMap()
+const eyeCanvasOverrides = new WeakMap()
+let _altAtlasCache = null
 const getMeshRect = (mesh, rects) => {
   const override = mesh && eyeRectOverrides.get(mesh)
   if (override) return override
@@ -408,25 +410,13 @@ const bakeEyes = atlasCanvas => {
       console.warn('[Herosaver] eye mesh has no atlas rect:', mesh.name)
       return
     }
-    // Collision guard (Masked Ball Attire, iter29): eye materials carry
-    // uvPosScl rects inside another part's layout rect (eyeL/eyeR slots
-    // [0.625/0.688,0.75,0.063,0.125] lie inside glovesL's layout rect
-    // [0.625,0.75,0.125,0.125]). Painting the procedural eye look there
-    // overwrote glovesL in this canvas copy (exported gauntlet sampled
-    // eyeball texels, user-visible red forearm in Blender) while HF's own
-    // atlas renders glovesL dark [24,33,56] at those UVs. When the
-    // uvPosScl rect overlaps a non-eye layout rect, paint at the eye's
-    // own layout rect instead and record an override so collect/crop
-    // reads the same rect. No collision -> previous behaviour unchanged.
-    const layoutRect = rects[mesh.name]
-    const overlaps = (a, b) => a && b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
-    if (layoutRect && rect !== layoutRect && Object.keys(rects).some(k => !/^eyes?[LR]?$/i.test(k) && overlaps(rect, rects[k]))) {
-      console.log(`[Herosaver] eye rect for "${mesh.name}" collides with another part - baking eyes at layout rect instead of uvPosScl`)
-      eyeRectOverrides.set(mesh, layoutRect)
-      rect = layoutRect
-    } else {
-      eyeRectOverrides.delete(mesh)
-    }
+    // Per-instance rects are authoritative (iter30): merged models'
+    // eyes carry distinct uvPosScl rects in their OWN atlases. The
+    // iter29 layout-rect override forced every eye onto the primary
+    // model's layout slot, swapping irises between models. Collisions
+    // with other parts sharing a slot in the MAIN canvas are handled
+    // by per-instance clones below (alt-atlas eyes never paint into
+    // the main canvas at all).
 
     const iris = textureToImageData(uniforms.irisAndDistanceTexture.value)
     const sclera = textureToImageData(uniforms.scleraTexture.value)
@@ -445,7 +435,9 @@ const bakeEyes = atlasCanvas => {
     }
 
     eyes.push({
+      mesh,
       rect,
+      colorTexUuid: uniforms.colorAtlasMap && uniforms.colorAtlasMap.value ? uniforms.colorAtlasMap.value.uuid : null,
       iris,
       sclera,
       uniforms: {
@@ -463,7 +455,65 @@ const bakeEyes = atlasCanvas => {
   })
 
   console.log('[Herosaver] eye meshes to bake:', eyes.length)
-  if (eyes.length) bakeEyesIntoAtlas(atlasCanvas.getContext('2d'), width, height, eyes)
+  // Partition by atlas ownership (iter30): eyes sampling the MAIN colour
+  // target paint into the shared canvas as before (single-skeleton
+  // Eloise path unchanged). Eyes sampling a per-model alt atlas paint
+  // ONLY into a per-instance clone of their own canvas at their own
+  // uvPosScl rect -- never into the main canvas (their rects are in
+  // alt-atlas coordinates and would overwrite unrelated main parts),
+  // and never at a layout rect (that swapped irises between models).
+  const mainColorUuid = (() => {
+    try {
+      const t = getColorAtlasTarget()
+      return t && t.texture ? t.texture.uuid : null
+    } catch (e) { return null }
+  })()
+  const altCanvasForEye = e => {
+    if (!e.colorTexUuid || e.colorTexUuid === mainColorUuid) return null
+    if (!_altAtlasCache) {
+      const bake0 = getColorBake()
+      const mainUuids = {
+        colorAtlasMap: mainColorUuid,
+        physicalAtlasMap: bake0 && bake0.targetsRGBA && bake0.targetsRGBA.physical && bake0.targetsRGBA.physical.texture ? bake0.targetsRGBA.physical.texture.uuid : null,
+        emissiveAtlasMap: bake0 && bake0.targetsRGBA && bake0.targetsRGBA.emissive && bake0.targetsRGBA.emissive.texture ? bake0.targetsRGBA.emissive.texture.uuid : null
+      }
+      _altAtlasCache = collectAltAtlases(mainUuids)
+    }
+    return _altAtlasCache.colorByUuid.get(e.colorTexUuid) || null
+  }
+  const mainEyes = []
+  const altEyes = []
+  for (const e of eyes) (altCanvasForEye(e) ? altEyes : mainEyes).push(e)
+  if (mainEyes.length) bakeEyesIntoAtlas(atlasCanvas.getContext('2d'), width, height, mainEyes)
+  for (const e of altEyes) {
+    const srcC = altCanvasForEye(e)
+    const clone = document.createElement('canvas')
+    clone.width = srcC.width; clone.height = srcC.height
+    clone.getContext('2d').drawImage(srcC, 0, 0)
+    bakeEyesIntoAtlas(clone.getContext('2d'), clone.width, clone.height, [e])
+    eyeCanvasOverrides.set(e.mesh, clone)
+  }
+  if (altEyes.length) console.log(`[Herosaver] ${altEyes.length} alt-atlas eye mesh(es) baked per-instance at uvPosScl rects`)
+  // Per-instance eye islands for shared-rect main-canvas eyes (iter29r1,
+  // retained): merged characters can carry several eye instances whose
+  // rects collide in the shared canvas; sequential painting lets the
+  // last overwrite the others. Clone per instance only on collision.
+  if (mainEyes.length > 1) {
+    const rectKey = r => r.map(v => Math.round(v * 4096)).join(',')
+    const byRect = new Map()
+    for (const e of mainEyes) { const k = rectKey(e.rect); if (!byRect.has(k)) byRect.set(k, []); byRect.get(k).push(e) }
+    for (const group of byRect.values()) {
+      if (group.length < 2) continue
+      for (const e of group) {
+        const clone = document.createElement('canvas')
+        clone.width = atlasCanvas.width; clone.height = atlasCanvas.height
+        clone.getContext('2d').drawImage(atlasCanvas, 0, 0)
+        bakeEyesIntoAtlas(clone.getContext('2d'), width, height, [e])
+        eyeCanvasOverrides.set(e.mesh, clone)
+      }
+      console.log(`[Herosaver] ${group.length} eye meshes share one atlas rect - baked per-instance eye canvases`)
+    }
+  }
 }
 
 // Material families. HeroForge classifies every paint by a surface type
@@ -781,6 +831,13 @@ const dropDoubleModelDuplicates = directMeshes => {
     cenZ: dm.min && dm.max ? (dm.min[2] + dm.max[2]) / 2 : undefined
   }))
   const plan = planMerge(records)
+  // Wrong-island guard gate (iter29r1): only multi-BODY-skeleton
+  // characters (a group carrying bodyUpper+face) may ever fill islands.
+  // Singleton kit skeletons alone do not count, and single-skeleton
+  // exports (Eloise) are therefore constructively unable to fire it.
+  const bodyGroups = new Set(records.filter(r => r.name === 'bodyUpper' || r.name === 'face').map(r => r.skeletonKey))
+  const multiBodySkeleton = bodyGroups.size >= 2
+  for (const dm of directMeshes) dm._multiBodySkeleton = multiBodySkeleton
   const dropSet = new Set(plan.drop.map(d => d.index))
   for (const line of plan.reasons) console.log(`[Herosaver] ${line}`)
   if (plan.groups.filter(k => k !== 'static').length >= 2) {
@@ -1093,14 +1150,29 @@ const faceSampledMeanRGB = (data, W, H, dm, rect) => {
   return { r, g, b, max: Math.max(r, g, b) }
 }
 
+// Wrong-island guard lives in ../double-model (pure islandDistanceToStops /
+// isWrongIsland, unit-tested): face texels far from every paint stop mean
+// the rect sampled a foreign island -- treat like a black island.
+
 // Black-crop decision for a cropped colour canvas: face-sampled first
 // (surface texels only), whole-crop scan as fallback when the mesh has
-// no sampleable UVs/indices.
-const cropLooksBlack = (el, dm) => {
+// no sampleable UVs/indices. Also fires on wrong islands (iter29r1):
+// face texels far from every paint stop in a MULTI-body-skeleton
+// character mean the rect sampled a foreign island, so the caller falls
+// back to alt texture / flat paint colour instead of baking the foreign
+// texels. Single-skeleton exports can never fire (isWrongIsland gate),
+// and anatomy/eyes are excluded by name. Needs paint entries, so callers
+// pass them via dm._paintEntries when available.
+const cropLooksBlack = (el, dm, ents) => {
   if (!el) return true
   const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
   const sampled = faceSampledMeanRGB(data, el.width, el.height, dm, null)
-  if (sampled) return sampled.max <= 8
+  if (sampled) {
+    if (sampled.max <= 8) return true
+    const paintEnts = ents || dm._paintEntries
+    if (paintEnts && isWrongIsland(sampled, paintEnts, { name: dm.name, multiBodySkeleton: dm._multiBodySkeleton })) return true
+    return false
+  }
   return canvasIsBlack(el)
 }
 
@@ -1422,24 +1494,56 @@ const makePaintHelpers = () => {
   const localShaders = character.data.shaders || {}
   const userPaints = (window.HF && window.HF.UserPaints) || {}
 
-  const paintDef = id => localShaders[id] || catalog[id] || userPaints[id] || null
+  // Paint def lookup with optional source-character data (merged
+  // double/triple-model characters carry one paint table per source
+  // model in character.data.allChildren; the same paint id means a
+  // different paint in each child, so per-instance resolution must look
+  // in that child's shader table first).
+  const paintDef = (id, sourceData) => {
+    const src = sourceData && sourceData.shaders ? sourceData.shaders[id] : null
+    return src || localShaders[id] || catalog[id] || userPaints[id] || null
+  }
 
-  const surfaceNameOf = id => {
-    const def = paintDef(id)
+  const surfaceNameOf = (id, sourceData) => {
+    const def = paintDef(id, sourceData)
     const surface = def && def.surfaceID !== undefined && surfaces[def.surfaceID]
     return (surface && surface.name) || (def && typeof def.surface === 'string' && def.surface) || null
   }
 
-  const meshPaintIds = meshName => {
+  const idsFromData = (data, meshName) => {
     const ids = []
-    const paints = (character.data.paints && character.data.paints[meshName]) || {}
+    if (!data) return ids
+    const paints = (data.paints && data.paints[meshName]) || {}
     for (const k in paints) if (typeof paints[k] === 'number' && paints[k] >= 0) ids.push(paints[k])
-    const byIntent = (character.data.paintByIntent && character.data.paintByIntent[meshName]) || {}
+    const byIntent = (data.paintByIntent && data.paintByIntent[meshName]) || {}
     for (const k in byIntent) {
       const v = byIntent[k]
       if (Array.isArray(v) && v[0] >= 0) ids.push(v[0])
     }
     return ids
+  }
+
+  const meshPaintIds = meshName => idsFromData(character.data, meshName)
+
+  // Per-instance paint candidates (iter30): root paints plus every
+  // merged child's paints for this mesh name, resolved against that
+  // child's own shader table. Dominant/split scoring then picks each
+  // mesh instance's own paints (e.g. Ocean Black Cloak on the first
+  // model's chestOuter) instead of another model's union paints
+  // (Blackhorn on everything). Single-skeleton characters have one
+  // child (themselves) in allChildren, deduped to the previous list.
+  const meshPaintEntries = dm => {
+    const datas = [character.data]
+    const all = (character.data && character.data.allChildren) || {}
+    for (const k in all) {
+      const c = all[k]
+      if (c && c !== character.data && c.paints) datas.push(c)
+    }
+    const out = []
+    for (const data of datas) {
+      for (const id of idsFromData(data, dm.name)) out.push(paintEntry(id, data))
+    }
+    return dedupePaintCandidates(out)
   }
 
   const hsvToRgb = (h, s, v) => {
@@ -1458,11 +1562,11 @@ const makePaintHelpers = () => {
     }
   }
 
-  const paintEntry = id => {
-    const def = paintDef(id) || {}
+  const paintEntry = (id, sourceData) => {
+    const def = paintDef(id, sourceData) || {}
     const name = def.name || ('paint_' + id)
     const avg = arr => Array.isArray(arr) && arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null
-    const surface = surfaceNameOf(id)
+    const surface = surfaceNameOf(id, sourceData)
     const fallback = familyPbr(surface || 'generic')
     const rough = avg(def.rough)
     const metal = avg(def.metal)
@@ -1531,7 +1635,7 @@ const makePaintHelpers = () => {
     }
   }
 
-  return { paintDef, surfaceNameOf, meshPaintIds, paintEntry }
+  return { paintDef, surfaceNameOf, meshPaintIds, paintEntry, meshPaintEntries }
 }
 
 // Export the character (v1 exact, restored from 93e593b pre-families build): with exact geometry and direct-exporter materials:
@@ -1567,11 +1671,11 @@ window.saveGlbExactV1 = async () => {
       return t && t.uuid
     } catch (e) { return null }
   }
-  const colorCanvasFor = dm => (altAtlases && altAtlases.colorByUuid.get(meshTexUuid(dm, 'colorAtlasMap'))) || canvas
+  const colorCanvasFor = dm => eyeCanvasOverrides.get(dm.mesh) || (altAtlases && altAtlases.colorByUuid.get(meshTexUuid(dm, 'colorAtlasMap'))) || canvas
   const physSetFor = dm => (altAtlases && altAtlases.physicalByUuid.get(meshTexUuid(dm, 'physicalAtlasMap'))) || { canvas: physicalCanvas, pixels: physicalPixels, rawPixels: physicalRawPixels, width: pw, height: ph }
   const emissiveCanvasFor = dm => (altAtlases && altAtlases.emissiveByUuid.get(meshTexUuid(dm, 'emissiveAtlasMap'))) || emissiveCanvas
   const rects = atlasLayout.rects || {}
-  const { meshPaintIds, paintEntry } = makePaintHelpers()
+  const { meshPaintIds, paintEntry, meshPaintEntries } = makePaintHelpers()
 
   // Let render frames run so HF skeleton pose matrices are current after
   // the atlas rebake (double-model characters carry two skeletons; baking
@@ -1807,7 +1911,7 @@ window.saveGlbExactV1 = async () => {
   const droppedUnpainted = []
   for (const dm of directMeshes) {
     if (!dm.baked.indices.length) continue
-    const entries = meshPaintIds(dm.name).map(paintEntry)
+    const entries = meshPaintEntries(dm)
     // Drop unnamed, unpainted shells: HF secondary body shells with no
     // entry in character.data.paints/paintByIntent (exporter-synthesised
     // mesh_* names). They duplicate skin/clothing surfaces underneath —
@@ -1851,6 +1955,7 @@ window.saveGlbExactV1 = async () => {
     const colorEl = hasUv ? cropCanvas(dmColorCanvas, dm.rect, 'color') : null
     let baseImage = null
     let croppedBase = false
+    dm._paintEntries = entries
     if (colorEl && !cropLooksBlack(colorEl, dm)) {
       baseImage = cropUrl(dmColorCanvas, dm.rect, 'color')
       croppedBase = true
@@ -2091,11 +2196,11 @@ window.saveGlbExact = async () => {
       return t && t.uuid
     } catch (e) { return null }
   }
-  const colorCanvasFor = dm => (altAtlases && altAtlases.colorByUuid.get(meshTexUuid(dm, 'colorAtlasMap'))) || canvas
+  const colorCanvasFor = dm => eyeCanvasOverrides.get(dm.mesh) || (altAtlases && altAtlases.colorByUuid.get(meshTexUuid(dm, 'colorAtlasMap'))) || canvas
   const physSetFor = dm => (altAtlases && altAtlases.physicalByUuid.get(meshTexUuid(dm, 'physicalAtlasMap'))) || { canvas: physicalCanvas, pixels: physicalPixels, rawPixels: physicalRawPixels, width: pw, height: ph }
   const emissiveCanvasFor = dm => (altAtlases && altAtlases.emissiveByUuid.get(meshTexUuid(dm, 'emissiveAtlasMap'))) || emissiveCanvas
   const rects = atlasLayout.rects || {}
-  const { meshPaintIds, paintEntry } = makePaintHelpers()
+  const { meshPaintIds, paintEntry, meshPaintEntries } = makePaintHelpers()
 
   // Let render frames run so HF skeleton pose matrices are current after
   // the atlas rebake (double-model characters carry two skeletons; baking
@@ -2202,14 +2307,19 @@ window.saveGlbExact = async () => {
         if (!srcData) { srcData = srcC.getContext('2d').getImageData(0, 0, SWd, SHd).data; srcDataCache.set(srcC, srcData) }
         const sampled = faceSampledMeanRGB(srcData, SWd, SHd, dm, dm.rect)
         let filledBlack = false
-        if (sampled && sampled.max <= 8) {
-          const ents = meshPaintIds(dm.name).map(paintEntry)
+        const ents = meshPaintEntries(dm)
+        // Teeth carry no colour-atlas island (flat procedural colour):
+        // their atlas texels are foreign by design, never fill them.
+        const wrongIsland = sampled && isWrongIsland(sampled, ents, { name: dm.name, multiBodySkeleton: dm._multiBodySkeleton })
+        if (sampled && (sampled.max <= 8 || wrongIsland)) {
           const withStops = ents.find(e => e.stops && e.stops.length)
           if (withStops) {
             const mid = withStops.stops[Math.min(1, withStops.stops.length - 1)]
             actx.fillStyle = `rgb(${Math.round(mid[0] * 255)},${Math.round(mid[1] * 255)},${Math.round(mid[2] * 255)})`
             actx.fillRect(Math.floor(p2.x), Math.floor(p2.y), Math.ceil(p2.w), Math.ceil(p2.h))
-            console.log(`[Herosaver exact] repack: black island for "${dm.name}" filled with paint ${withStops.name} colour`)
+            console.log(wrongIsland && sampled.max > 8
+              ? `[Herosaver exact] repack: wrong island for "${dm.name}" (texels far from paint ${withStops.name}) filled with paint colour`
+              : `[Herosaver exact] repack: black island for "${dm.name}" filled with paint ${withStops.name} colour`)
             filledBlack = true
           }
         }
@@ -2606,8 +2716,9 @@ window.saveGlbExact = async () => {
     for (let t = 0; t < triCount; t++) {
       const entry = triEntry[t]
       let arr = byEntry.get(entry)
-      if (!arr) { arr = []; byEntry.set(entry, arr) }
-      arr.push(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2])
+      if (!arr) { arr = { idx: [], tris: [] }; byEntry.set(entry, arr) }
+      arr.idx.push(indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2])
+      arr.tris.push(t)
     }
     if (byEntry.size <= 1) return null
     const sharedEdges = sharedEdgePairs.length
@@ -2623,7 +2734,17 @@ window.saveGlbExact = async () => {
       console.log(`[Herosaver exact] paint split rejected for "${dm.name}" (${byEntry.size} regions, ${(100 * transitions / sharedEdges).toFixed(1)}% region-edge transitions - speckle, using single material)`)
       return null
     }
-    const regs = [...byEntry.entries()].map(([entry, idx]) => ({ entry, indices: new Uint32Array(idx) }))
+    const regs = [...byEntry.entries()].map(([entry, v]) => {
+      let pr = 0, pm = 0, pn = 0
+      for (const t of v.tris) {
+        if (triPhys[t * 2] >= 0) { pr += triPhys[t * 2]; pm += triPhys[t * 2 + 1]; pn++ }
+      }
+      return {
+        entry,
+        indices: new Uint32Array(v.idx),
+        physMean: pn ? { rough: pr / pn, metal: pm / pn } : null
+      }
+    })
     regs.triEntry = triEntry
     return regs
   }
@@ -2638,7 +2759,7 @@ window.saveGlbExact = async () => {
   const droppedUnpainted = []
   for (const dm of directMeshes) {
     if (!dm.baked.indices.length) continue
-    const entries = meshPaintIds(dm.name).map(paintEntry)
+    const entries = meshPaintEntries(dm)
     // Drop unnamed, unpainted shells: HF secondary body shells with no
     // entry in character.data.paints/paintByIntent (exporter-synthesised
     // mesh_* names). They duplicate skin/clothing surfaces underneath —
@@ -2688,6 +2809,7 @@ window.saveGlbExact = async () => {
     let baseImage = null
     let baseTransform = undefined
     let croppedBase = false
+    dm._paintEntries = entries
     if (colorEl && !cropLooksBlack(colorEl, dm)) {
       baseImage = sharedColorUrl
       baseTransform = dm.colorRect || undefined
@@ -2859,6 +2981,18 @@ window.saveGlbExact = async () => {
         const toLin = c => { c = Math.min(1, Math.max(0, c)); return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
         sheenTint = mid.map(toLin)
       }
+      // Physical-texel scalar override (iter30, multi-body only):
+      // merged models' garments assigned def scalars (metal=1,
+      // rough~0.27) contradict their own physical texels (rough
+      // 0.81-0.94) and render chrome-plastic; raise roughness to the
+      // texel mean and drop metallic when texels are dielectric.
+      const baseMetallic = (rpbr.metallic === 0 && surf === 'gem') ? familyPbr('gem').metallic
+        : (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic
+      const baseRoughness = surf === 'metal' ? 0.25 : rpbr.roughness
+      const texelPhys = region.physMean || (stats ? { rough: stats.meanRough, metal: stats.meanMetal } : null)
+      const scalars = physicalScalarOverride(
+        { surface: surf, metallic: baseMetallic, roughness: baseRoughness },
+        texelPhys, dm._multiBodySkeleton && !isEye && !isEyebrow)
       meshDatas.push({
         name: dm.name,
         positions: dm.baked.positions,
@@ -2886,11 +3020,12 @@ window.saveGlbExact = async () => {
           // Metallic falls back to face-sampled texel metalness when a
           // metal-surface paint def carries no metal value (paint_37:
           // def metal 0 but families scalar 0.3 from bake texels).
-          metallic: (rpbr.metallic === 0 && surf === 'gem') ? familyPbr('gem').metallic
-            : (surf === 'metal' && rpbr.metallic === 0 && stats && stats.meanMetal > 0.05) ? stats.meanMetal : rpbr.metallic,
-          roughness: surf === 'metal' ? 0.25 : rpbr.roughness,
+          metallic: scalars.metallic,
+          roughness: scalars.roughness,
           clearcoat: rpbr.clearcoat,
-          sheenFactor: rpbr.sheen,
+          // Damp sheen where the physical override raised roughness a
+          // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
+          sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
           alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no

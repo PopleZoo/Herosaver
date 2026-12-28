@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { skeletonKeyOf, groupBySkeleton, choosePrimaryGroup, planMerge, collapseRatio } = require('../src/double-model')
+const { skeletonKeyOf, groupBySkeleton, choosePrimaryGroup, planMerge, collapseRatio, islandDistanceToStops, isWrongIsland, dedupePaintCandidates, physicalScalarOverride } = require('../src/double-model')
 
 const rec = (name, skeletonKey, extra = {}) => ({ name, skeletonKey, ...extra })
 
@@ -140,6 +140,65 @@ test('primary group meshes are kept even when their collapse ratio is high', () 
   assert.equal(plan.primaryKey, 'skel:A')
   assert.deepEqual(plan.keep, [0])
   assert.deepEqual(plan.drop.map(d => d.index), [1])
+})
+
+test('wrong-island guard: texels matching paint stops never fire (Eloise guard)', () => {
+  const ents = [{ stops: [[0.05, 0.08, 0.15], [0.1, 0.12, 0.2]] }]
+  const multi = { name: 'chestOuter', multiBodySkeleton: true }
+  assert.ok(islandDistanceToStops({ r: 20, g: 26, b: 42 }, ents) < 0.35)
+  assert.equal(isWrongIsland({ r: 20, g: 26, b: 42 }, ents, multi), false)
+  assert.equal(isWrongIsland({ r: 2, g: 2, b: 2 }, ents, multi), false)
+})
+
+test('wrong-island guard: foreign texels under dark paint fire (multi-skeleton only)', () => {
+  const ents = [{ stops: [[0.05, 0.08, 0.15], [0.1, 0.12, 0.2]] }]
+  assert.ok(islandDistanceToStops({ r: 220, g: 180, b: 160 }, ents) > 0.35)
+  assert.equal(isWrongIsland({ r: 220, g: 180, b: 160 }, ents, { name: 'chestOuter', multiBodySkeleton: true }), true)
+  // chest Blackhorn light-texel case from Masked audit: distance alone fires
+  assert.equal(isWrongIsland({ r: 178, g: 176, b: 178 }, ents, { name: 'chest', multiBodySkeleton: true }), true)
+  // single-skeleton (Eloise) can never fire, even at huge distance
+  assert.equal(isWrongIsland({ r: 220, g: 180, b: 160 }, ents, { name: 'chestOuter', multiBodySkeleton: false }), false)
+  assert.equal(isWrongIsland({ r: 220, g: 180, b: 160 }, ents, { name: 'chestOuter' }), false)
+})
+
+test('wrong-island guard: anatomy/eyes never fire even multi-skeleton (tongue/lips/teeth)', () => {
+  const ents = [{ stops: [[0.7, 0.35, 0.35]] }]
+  for (const name of ['humanTongue', 'teethHumanLowerMiddle', 'lips', 'eyeL', 'eyeR']) {
+    assert.equal(isWrongIsland({ r: 220, g: 130, b: 130 }, ents, { name, multiBodySkeleton: true }), false, name)
+  }
+})
+
+test('wrong-island guard: no stops / no sample never fires', () => {
+  const multi = { name: 'chestOuter', multiBodySkeleton: true }
+  assert.equal(islandDistanceToStops({ r: 200, g: 200, b: 200 }, [{ name: 'eyes' }]), null)
+  assert.equal(isWrongIsland({ r: 200, g: 200, b: 200 }, [{ name: 'eyes' }], multi), false)
+  assert.equal(isWrongIsland(null, [{ stops: [[0, 0, 0]] }], multi), false)
+  assert.equal(isWrongIsland({ r: 9, g: 9, b: 9 }, null, multi), false)
+})
+
+test('iter30 physicalScalarOverride: multi-body cloth follows texels, single/metal unchanged', () => {
+  const base = { surface: 'bone', metallic: 1, roughness: 0.27 }
+  // Masked chestOuter texels: rough 0.81, metal 1.0 -> roughness rises, metallic stays.
+  assert.deepEqual(physicalScalarOverride(base, { rough: 0.81, metal: 1.0 }, true), { metallic: 1, roughness: 0.81 })
+  // Masked M2 chest texels: rough 0.875, metal 0.164 -> dielectric drop.
+  assert.deepEqual(physicalScalarOverride(base, { rough: 0.875, metal: 0.164 }, true), { metallic: 0.164, roughness: 0.875 })
+  // Single-skeleton (Eloise) never engages.
+  assert.deepEqual(physicalScalarOverride(base, { rough: 0.9, metal: 0.1 }, false), { metallic: 1, roughness: 0.27 })
+  // Metal-surface paints: cloth-disguised segments follow texels (iter31)...
+  assert.deepEqual(physicalScalarOverride({ surface: 'metal', metallic: 1, roughness: 0.25 }, { rough: 0.9, metal: 0.2 }, true), { metallic: 0.2, roughness: 0.9 })
+  // ...true metal zones (metallic texels or smooth texels) untouched.
+  assert.deepEqual(physicalScalarOverride({ surface: 'metal', metallic: 1, roughness: 0.25 }, { rough: 0.3, metal: 0.9 }, true), { metallic: 1, roughness: 0.25 })
+  assert.deepEqual(physicalScalarOverride({ surface: 'metal', metallic: 1, roughness: 0.25 }, { rough: 0.9, metal: 0.8 }, true), { metallic: 1, roughness: 0.25 })
+  // Missing texel data unchanged.
+  assert.deepEqual(physicalScalarOverride(base, null, true), { metallic: 1, roughness: 0.27 })
+})
+
+test('iter30 dedupePaintCandidates collapses identical signatures, keeps distinct paints', () => {
+  const a = { name: 'Blackhorn', surface: 'bone', roughness: 0.27, metallic: 1, sheen: 1, stops: [[0.05, 0.07, 0.1]] }
+  const a2 = { name: 'Blackhorn', surface: 'bone', roughness: 0.27, metallic: 1, sheen: 1, stops: [[0.05, 0.07, 0.1]] }
+  const b = { name: 'Ocean Black Cloak', surface: 'cloth', roughness: 0.88, metallic: 0, sheen: 0.4, stops: [[0.02, 0.05, 0.07]] }
+  assert.deepEqual(dedupePaintCandidates([a, a2, b, null]), [a, b])
+  assert.deepEqual(dedupePaintCandidates([]), [])
 })
 
 test('empty input plans to nothing', () => {
