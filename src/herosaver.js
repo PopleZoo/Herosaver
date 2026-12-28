@@ -1235,20 +1235,20 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
-// Glass alpha shaping (iter41/43): single-region glassware (wine
+// Glass alpha shaping (iter41/43/44): single-region glassware (wine
 // glass) reads as HeroForge frosty glass — in between clear and
-// opaque epoxy: bowl/stem texels alpha ~0.65 at roughness 0.35 under
-// clearcoat, wine-decal texels opaque, single-sided material (see
-// alphaMode/doubleSide in the exporters) so backface triangulation
-// cannot show through as diamond shards. Applied after
-// fixGlassDecalTexels; non-red includes gap fills, so transparency is
-// uniform across the island.
+// opaque epoxy, closer to opaque to match the model: bowl/stem texels
+// alpha ~0.84 at roughness 0.35 under clearcoat, wine-decal texels
+// opaque, single-sided material (see alphaMode/doubleSide in the
+// exporters) so backface triangulation cannot show through as
+// diamond shards. Applied after fixGlassDecalTexels; non-red includes
+// gap fills, so transparency is uniform across the island.
 const shapeGlassAlpha = imageData => {
   const data = imageData.data
   for (let k = 0; k < data.length; k += 4) {
     const r = data[k], g = data[k + 1], b = data[k + 2]
     const isWine = r > 150 && g < 110 && b < 110 && r - g > 70
-    data[k + 3] = isWine ? 255 : 165
+    data[k + 3] = isWine ? 255 : 215
   }
 }
 
@@ -2441,7 +2441,7 @@ window.saveGlbExactV1 = async () => {
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
           // Glass regions: frosty translucent single-sided (iter43,
           // in-between clear and opaque epoxy): shaped texel alpha
-          // (~0.65 bowl, opaque wine) under BLEND, backfaces culled so
+          // (~0.84 bowl, opaque wine) under BLEND, backfaces culled so
           // bowl triangulation cannot diamond through the front wall.
           // The crystal normal map stays dropped for glass.
           alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
@@ -3131,7 +3131,7 @@ window.saveGlbExact = async () => {
       fixGlassDecalTexels(img)
       shapeGlassAlpha(img)
       actx3.putImageData(img, ix, iy)
-      console.log(`[Herosaver exact] glass alpha shaping applied to "${dm.name}" (transparent bowl, opaque wine texels)`)
+      console.log(`[Herosaver exact] glass alpha shaping applied to "${dm.name}" (frosty epoxy bowl, opaque wine texels)`)
     }
   }
 
@@ -3469,7 +3469,7 @@ window.saveGlbExact = async () => {
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
           // Glass regions: frosty translucent single-sided (iter43):
-          // shaped texel alpha (~0.65 bowl, opaque wine) under BLEND,
+          // shaped texel alpha (~0.84 bowl, opaque wine) under BLEND,
           // backfaces culled so bowl triangulation cannot diamond
           // through the front wall.
           alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
