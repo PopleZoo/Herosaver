@@ -1235,20 +1235,20 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
-// Glass alpha shaping (iter41/43/44): single-region glassware (wine
-// glass) reads as HeroForge frosty glass — in between clear and
-// opaque epoxy, closer to opaque to match the model: bowl/stem texels
-// alpha ~0.84 at roughness 0.35 under clearcoat, wine-decal texels
-// opaque, single-sided material (see alphaMode/doubleSide in the
-// exporters) so backface triangulation cannot show through as
-// diamond shards. Applied after fixGlassDecalTexels; non-red includes
-// gap fills, so transparency is uniform across the island.
+// Glass alpha shaping (iter41/43/44/45): single-region glassware
+// (wine glass) renders as HeroForge frosty epoxy — opaque material
+// (see alphaMode in the exporters) at roughness 0.35 under clearcoat;
+// any alpha < 1 lets inner-wall triangles sort over the outer wall at
+// the lip (teeth) and backfaces diamond through the bowl. Texel alpha
+// is still shaped (wine 255, bowl 242) but ignored under the opaque
+// material; retained so re-enabling BLEND stays frosty. Applied after
+// fixGlassDecalTexels.
 const shapeGlassAlpha = imageData => {
   const data = imageData.data
   for (let k = 0; k < data.length; k += 4) {
     const r = data[k], g = data[k + 1], b = data[k + 2]
     const isWine = r > 150 && g < 110 && b < 110 && r - g > 70
-    data[k + 3] = isWine ? 255 : 215
+    data[k + 3] = isWine ? 255 : 242
   }
 }
 
@@ -2346,31 +2346,40 @@ window.saveGlbExactV1 = async () => {
       }
     }
 
-    // Glass smooth normals (iter36): transparent cup surfaces render
+    // Glass smooth normals (iter36/45): transparent cup surfaces render
     // authored split normals as hard facets (face angles to ~96deg at
-    // the rim); recompute area-weighted smooth normals per position
-    // for glass-surface regions only.
+    // the rim); recompute area-weighted smooth normals for
+    // glass-surface regions only. Cluster-aware (iter45): each vertex
+    // averages only faces within 60deg of its authored normal, so the
+    // lip fold (outer wall / rim top / inner wall) keeps sharp shell
+    // boundaries instead of cross-fold averaged normals shading as
+    // teeth on the lip interior.
     for (const region of regions) {
       if (!region.entry || region.entry.surface !== 'glass') continue
       const pa = dm.baked.positions, na = dm.baked.normals, ia = region.indices
       if (!pa || !na || !ia) continue
-      const acc = new Map()
+      const acc = new Float32Array(na.length)
+      const onorm = new Float32Array(na.length)
+      for (let vi = 0; vi < na.length; vi += 3) {
+        const l = Math.hypot(na[vi], na[vi + 1], na[vi + 2]) || 1
+        onorm[vi] = na[vi] / l; onorm[vi + 1] = na[vi + 1] / l; onorm[vi + 2] = na[vi + 2] / l
+      }
       for (let t = 0; t + 2 < ia.length; t += 3) {
         const a = ia[t] * 3, b = ia[t + 1] * 3, c = ia[t + 2] * 3
         const ux = pa[b] - pa[a], uy = pa[b + 1] - pa[a + 1], uz = pa[b + 2] - pa[a + 2]
         const vx = pa[c] - pa[a], vy = pa[c + 1] - pa[a + 1], vz = pa[c + 2] - pa[a + 2]
         const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+        const fl = Math.hypot(fx, fy, fz); if (!fl) continue
+        const nx = fx / fl, ny = fy / fl, nz = fz / fl
         for (const vi of [ia[t], ia[t + 1], ia[t + 2]]) {
-          const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
-          let e = acc.get(k2); if (!e) { e = [0, 0, 0]; acc.set(k2, e) }
-          e[0] += fx; e[1] += fy; e[2] += fz
+          const o = vi * 3
+          if (onorm[o] * nx + onorm[o + 1] * ny + onorm[o + 2] * nz < 0.5) continue
+          acc[o] += fx; acc[o + 1] += fy; acc[o + 2] += fz
         }
       }
-      for (let vi = 0; vi < pa.length / 3; vi++) {
-        const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
-        const e = acc.get(k2); if (!e) continue
-        const l = Math.hypot(e[0], e[1], e[2]); if (!l) continue
-        na[vi * 3] = e[0] / l; na[vi * 3 + 1] = e[1] / l; na[vi * 3 + 2] = e[2] / l
+      for (let vi = 0; vi < na.length; vi += 3) {
+        const l = Math.hypot(acc[vi], acc[vi + 1], acc[vi + 2]); if (!l) continue
+        na[vi] = acc[vi] / l; na[vi + 1] = acc[vi + 1] / l; na[vi + 2] = acc[vi + 2] / l
       }
     }
 
@@ -2439,13 +2448,13 @@ window.saveGlbExactV1 = async () => {
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          // Glass regions: frosty translucent single-sided (iter43,
-          // in-between clear and opaque epoxy): shaped texel alpha
-          // (~0.84 bowl, opaque wine) under BLEND, backfaces culled so
-          // bowl triangulation cannot diamond through the front wall.
+          // Glass regions: opaque frosty epoxy (iter45): HF glass is a
+          // glossy frosted solid. Any transparency lets inner-wall
+          // triangles sort over the outer wall at the lip (teeth) and
+          // backfaces diamond through the bowl. Wine texels opaque red
+          // on the outer surface only (inner wall texels are blank).
           // The crystal normal map stays dropped for glass.
-          alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
-          doubleSide: surf === 'glass' ? false : undefined,
+          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
@@ -3359,31 +3368,40 @@ window.saveGlbExact = async () => {
       }
     }
 
-    // Glass smooth normals (iter36): transparent cup surfaces render
+    // Glass smooth normals (iter36/45): transparent cup surfaces render
     // authored split normals as hard facets (face angles to ~96deg at
-    // the rim); recompute area-weighted smooth normals per position
-    // for glass-surface regions only.
+    // the rim); recompute area-weighted smooth normals for
+    // glass-surface regions only. Cluster-aware (iter45): each vertex
+    // averages only faces within 60deg of its authored normal, so the
+    // lip fold (outer wall / rim top / inner wall) keeps sharp shell
+    // boundaries instead of cross-fold averaged normals shading as
+    // teeth on the lip interior.
     for (const region of regions) {
       if (!region.entry || region.entry.surface !== 'glass') continue
       const pa = dm.baked.positions, na = dm.baked.normals, ia = region.indices
       if (!pa || !na || !ia) continue
-      const acc = new Map()
+      const acc = new Float32Array(na.length)
+      const onorm = new Float32Array(na.length)
+      for (let vi = 0; vi < na.length; vi += 3) {
+        const l = Math.hypot(na[vi], na[vi + 1], na[vi + 2]) || 1
+        onorm[vi] = na[vi] / l; onorm[vi + 1] = na[vi + 1] / l; onorm[vi + 2] = na[vi + 2] / l
+      }
       for (let t = 0; t + 2 < ia.length; t += 3) {
         const a = ia[t] * 3, b = ia[t + 1] * 3, c = ia[t + 2] * 3
         const ux = pa[b] - pa[a], uy = pa[b + 1] - pa[a + 1], uz = pa[b + 2] - pa[a + 2]
         const vx = pa[c] - pa[a], vy = pa[c + 1] - pa[a + 1], vz = pa[c + 2] - pa[a + 2]
         const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+        const fl = Math.hypot(fx, fy, fz); if (!fl) continue
+        const nx = fx / fl, ny = fy / fl, nz = fz / fl
         for (const vi of [ia[t], ia[t + 1], ia[t + 2]]) {
-          const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
-          let e = acc.get(k2); if (!e) { e = [0, 0, 0]; acc.set(k2, e) }
-          e[0] += fx; e[1] += fy; e[2] += fz
+          const o = vi * 3
+          if (onorm[o] * nx + onorm[o + 1] * ny + onorm[o + 2] * nz < 0.5) continue
+          acc[o] += fx; acc[o + 1] += fy; acc[o + 2] += fz
         }
       }
-      for (let vi = 0; vi < pa.length / 3; vi++) {
-        const k2 = pa[vi * 3].toFixed(3) + ',' + pa[vi * 3 + 1].toFixed(3) + ',' + pa[vi * 3 + 2].toFixed(3)
-        const e = acc.get(k2); if (!e) continue
-        const l = Math.hypot(e[0], e[1], e[2]); if (!l) continue
-        na[vi * 3] = e[0] / l; na[vi * 3 + 1] = e[1] / l; na[vi * 3 + 2] = e[2] / l
+      for (let vi = 0; vi < na.length; vi += 3) {
+        const l = Math.hypot(acc[vi], acc[vi + 1], acc[vi + 2]); if (!l) continue
+        na[vi] = acc[vi] / l; na[vi + 1] = acc[vi + 1] / l; na[vi + 2] = acc[vi + 2] / l
       }
     }
 
@@ -3468,12 +3486,12 @@ window.saveGlbExact = async () => {
           // Damp sheen where the physical override raised roughness a
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
-          // Glass regions: frosty translucent single-sided (iter43):
-          // shaped texel alpha (~0.84 bowl, opaque wine) under BLEND,
-          // backfaces culled so bowl triangulation cannot diamond
-          // through the front wall.
-          alphaMode: surf === 'glass' ? 'BLEND' : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
-          doubleSide: surf === 'glass' ? false : undefined,
+          // Glass regions: opaque frosty epoxy (iter45): HF glass is a
+          // glossy frosted solid. Any transparency lets inner-wall
+          // triangles sort over the outer wall at the lip (teeth) and
+          // backfaces diamond through the bowl. Wine texels opaque red
+          // on the outer surface only (inner wall texels are blank).
+          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
