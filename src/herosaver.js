@@ -2890,6 +2890,7 @@ window.saveGlbExact = async () => {
     const triCount = Math.floor(indices.length / 3)
     const triEntry = new Array(triCount)
     const triColor = new Float32Array(triCount * 3)
+    const triAlpha = new Float32Array(triCount)
     const triPhys = new Float32Array(triCount * 2)
     const triNeighbours = Array.from({ length: triCount }, () => [])
     const edgeOwner = new Map()
@@ -2907,6 +2908,8 @@ window.saveGlbExact = async () => {
       const y = Math.min(H - 1, Math.max(0, Math.floor(av * H)))
       const o = (y * W + x) * 4
       const colN = [colorData[o] / 255, colorData[o + 1] / 255, colorData[o + 2] / 255]
+      const alphaTex = colorData[o + 3] / 255
+      triAlpha[t] = alphaTex
       triColor[t * 3] = colN[0]; triColor[t * 3 + 1] = colN[1]; triColor[t * 3 + 2] = colN[2]
       // Physical texels at the same tri UV (HF layout rect): R=roughness,
       // G=metalness. HF bake zones carry each paint def's (rough, metal)
@@ -2933,6 +2936,10 @@ window.saveGlbExact = async () => {
       let best = null
       let bestScore = Infinity
       let bestColourD = Infinity
+      let bestPd = Infinity
+      let secondPd = Infinity
+      let pdEntry = null
+      let pdColourD = Infinity
       entries.forEach((e, ei) => {
         let cDist = Infinity
         for (const sn of stopsN[ei]) {
@@ -2941,15 +2948,29 @@ window.saveGlbExact = async () => {
         }
         let score = cDist
         if (roughTex >= 0 && metalTex >= 0) {
-          score += 0.5 * physDistTo(e, roughTex, metalTex)
+          const pd = physDistTo(e, roughTex, metalTex)
+          // Translucent texels (iter48): colour is a gradient/decal
+          // design spanning stops (glasses lenses red->tan), so the
+          // physical vector identifies the zone; colour-dominant
+          // scoring steals gradient ends for neighbouring paints
+          // (right lens went to the frame paint, left stayed red).
+          score = alphaTex < 0.8 ? pd * 2 + cDist * 0.25 : cDist + 0.5 * pd
+          if (pd < bestPd) { secondPd = bestPd; bestPd = pd; pdEntry = e; pdColourD = cDist }
+          else if (pd < secondPd) secondPd = pd
         }
         if (score < bestScore) { bestScore = score; bestColourD = cDist; best = e }
       })
+      // Physical-exact zone match (iter48): HF bake zones carry the
+      // paint def's (rough, metal) flat, so a near-zero physical
+      // distance with margin over the runner-up identifies the zone
+      // authoritatively even when gradient colour points elsewhere.
+      const physicalExact = roughTex >= 0 && metalTex >= 0 && pdEntry && bestPd < 0.06 && (secondPd - bestPd) > 0.12
+      if (physicalExact) { best = pdEntry; bestColourD = pdColourD }
       // Unmatched texels (padding, shaded/decal areas) take the dominant
       // paint instead of whichever stop happens to be nearest. Colour
       // distance gates this (physical terms are zone evidence, not
-      // match quality).
-      triEntry[t] = bestColourD <= 0.35 ? best : (fallbackEntry || entries[0])
+      // match quality), unless the physical-exact rule fired.
+      triEntry[t] = (bestColourD <= 0.35 || physicalExact) ? best : (fallbackEntry || entries[0])
       for (let c = 0; c < 3; c++) {
         const a = indices[i + c]
         const b = indices[i + ((c + 1) % 3)]
@@ -3124,6 +3145,71 @@ window.saveGlbExact = async () => {
       if (!pending3.length) break
       for (const [comp, e] of pending3) for (const cur of comp) triEntry[cur] = e
     }
+    // Disc-component lens unification (iter48): glasses lens shells are
+    // separate planar filled-disc components; L/R shells' UV islands
+    // overlap in the small kit rect, so bake texels for one lens are
+    // overwritten by the other and texel-driven assignment splits the
+    // pair (one red translucent, one frame-tan opaque). Disc-like
+    // components (planar, filled centre, faces aligned to the mesh
+    // forward axis) unify to the donor disc's paint — the most
+    // saturated translucent disc (the red lens). Gated on a
+    // translucent donor disc existing in the same mesh.
+    {
+      const paDisc = dm.baked.positions
+      let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity
+      for (let i = 0; i < paDisc.length; i += 3) {
+        if (paDisc[i] < mnx) mnx = paDisc[i]; if (paDisc[i] > mxx) mxx = paDisc[i]
+        if (paDisc[i + 2] < mnz) mnz = paDisc[i + 2]; if (paDisc[i + 2] > mxz) mxz = paDisc[i + 2]
+      }
+      const fwdAxis = (mxx - mnx) < (mxz - mnz) ? 0 : 2
+      const visitedD = new Uint8Array(triCount)
+      const discs = []
+      for (let s4 = 0; s4 < triCount; s4++) {
+        if (visitedD[s4]) continue
+        const comp = []
+        const stack = [s4]
+        visitedD[s4] = 1
+        while (stack.length) {
+          const cur = stack.pop()
+          comp.push(cur)
+          for (const nb of triNeighbours[cur]) if (!visitedD[nb]) { visitedD[nb] = 1; stack.push(nb) }
+        }
+        if (comp.length < 40 || comp.length > 600) continue
+        let cx = 0, cy = 0, cz = 0, fnx = 0, fny = 0, fnz = 0, ma = 0, mr = 0, mg = 0, mb = 0
+        const cents = []
+        for (const cur of comp) {
+          const i3 = indices[cur * 3] * 3, j3 = indices[cur * 3 + 1] * 3, k3 = indices[cur * 3 + 2] * 3
+          const ccx = (paDisc[i3] + paDisc[j3] + paDisc[k3]) / 3, ccy = (paDisc[i3 + 1] + paDisc[j3 + 1] + paDisc[k3 + 1]) / 3, ccz = (paDisc[i3 + 2] + paDisc[j3 + 2] + paDisc[k3 + 2]) / 3
+          cents.push([ccx, ccy, ccz]); cx += ccx; cy += ccy; cz += ccz
+          const ux = paDisc[j3] - paDisc[i3], uy = paDisc[j3 + 1] - paDisc[i3 + 1], uz = paDisc[j3 + 2] - paDisc[i3 + 2]
+          const vx = paDisc[k3] - paDisc[i3], vy = paDisc[k3 + 1] - paDisc[i3 + 1], vz = paDisc[k3 + 2] - paDisc[i3 + 2]
+          let fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx
+          const fl = Math.hypot(fx, fy, fz) || 1; fnx += fx / fl; fny += fy / fl; fnz += fz / fl
+          ma += triAlpha[cur]; mr += triColor[cur * 3]; mg += triColor[cur * 3 + 1]; mb += triColor[cur * 3 + 2]
+        }
+        cx /= comp.length; cy /= comp.length; cz /= comp.length
+        ma /= comp.length; mr /= comp.length; mg /= comp.length; mb /= comp.length
+        const fnl = Math.hypot(fnx, fny, fnz) / comp.length
+        const fwdComp = fwdAxis === 0 ? Math.abs(fnx) / comp.length : Math.abs(fnz) / comp.length
+        if (fnl < 0.7 || fwdComp < 0.55) continue
+        let rSum = 0, minD = Infinity
+        for (const c3 of cents) { const dd = Math.hypot(c3[0] - cx, c3[1] - cy, c3[2] - cz); rSum += dd * dd; if (dd < minD) minD = dd }
+        const rad = Math.sqrt(rSum / comp.length)
+        if (!rad || minD > 0.35 * rad) continue
+        discs.push({ comp, entry: triEntry[comp[0]], sat: Math.max(mr, mg, mb) - Math.min(mr, mg, mb), ma, rgb: [mr, mg, mb] })
+      }
+      const donorDisc = discs.filter(d2 => d2.ma < 0.5).sort((a, b) => b.sat - a.sat)[0]
+      if (discs.length) console.log(`[Herosaver exact] disc comps=${discs.length} donor=${donorDisc ? donorDisc.entry.name + ' sat=' + donorDisc.sat.toFixed(2) : 'none'} mesh=${dm.name} sizes=${discs.map(d2 => d2.comp.length).join(',')}`)
+      if (donorDisc && donorDisc.sat > 0.15) {
+        for (const d2 of discs) for (const cur of d2.comp) triEntry[cur] = donorDisc.entry
+        // Record discs for island texel stamping (iter48): overlapping
+        // L/R UV islands mean bake texels under one lens are painted
+        // by the other shell / gap white — stamp donor colour over
+        // every disc footprint so both lenses render donor paint.
+        dm._lensDiscTris = discs.flatMap(d2 => d2.comp)
+        dm._lensRGB = donorDisc.rgb.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255))
+      }
+    }
     const byEntry = new Map()
     for (let t = 0; t < triCount; t++) {
       const entry = triEntry[t]
@@ -3189,6 +3275,51 @@ window.saveGlbExact = async () => {
       shapeGlassAlpha(img)
       actx3.putImageData(img, ix, iy)
       console.log(`[Herosaver exact] glass alpha shaping applied to "${dm.name}" (frosty epoxy bowl, opaque wine texels)`)
+    }
+  }
+  // Lens disc texel stamp (iter48): fill disc-component footprints in
+  // the island with the donor lens colour — overlapping L/R bake UV
+  // islands leave one lens painted by the other shell / gap white.
+  {
+    const actx4 = atlasCanvas.getContext('2d')
+    for (const dm of directMeshes) {
+      if (!dm._lensDiscTris?.length) {
+        try {
+          const ents0 = meshPaintEntries(dm)
+          if (ents0 && ents0.length > 1 && dm.name !== 'face' && dm.name !== 'faceUpper' && !['k_11', 'k_12', 'k_22', 'k_29', 'k_30', 'k_31'].includes(dm.name)) {
+            splitByPaint(dm, ents0, dominantPaint(dm, ents0) || ents0[0])
+          }
+        } catch (e) {}
+      }
+      if (!dm._lensDiscTris || !dm._lensDiscTris.length || !dm.colorRect || !dm.baked || !dm.baked.uvs) continue
+      const ix = Math.max(0, Math.floor(dm.colorRect[0] * AW)), iy = Math.max(0, Math.floor(dm.colorRect[1] * AH))
+      const iw = Math.max(1, Math.min(AW - ix, Math.ceil(dm.colorRect[2] * AW))), ih = Math.max(1, Math.min(AH - iy, Math.ceil(dm.colorRect[3] * AH)))
+      const img = actx4.getImageData(ix, iy, iw, ih)
+      const data = img.data
+      const [lr, lg, lb] = dm._lensRGB || [247, 68, 67]
+      const uvs = dm.baked.uvs, idxAll = dm.baked.indices
+      for (const t of dm._lensDiscTris) {
+        const pts = []
+        for (let c = 0; c < 3; c++) {
+          const vi = idxAll[t * 3 + c] * 2
+          pts.push([(dm.colorRect[0] + uvs[vi] * dm.colorRect[2]) * AW - ix, (dm.colorRect[1] + uvs[vi + 1] * dm.colorRect[3]) * AH - iy])
+        }
+        const minx = Math.max(0, Math.floor(Math.min(pts[0][0], pts[1][0], pts[2][0]))), maxx = Math.min(iw - 1, Math.ceil(Math.max(pts[0][0], pts[1][0], pts[2][0])))
+        const miny = Math.max(0, Math.floor(Math.min(pts[0][1], pts[1][1], pts[2][1]))), maxy = Math.min(ih - 1, Math.ceil(Math.max(pts[0][1], pts[1][1], pts[2][1])))
+        const den = (pts[1][1] - pts[2][1]) * (pts[0][0] - pts[2][0]) + (pts[2][0] - pts[1][0]) * (pts[0][1] - pts[2][1])
+        if (!den) continue
+        for (let y = miny; y <= maxy; y++) for (let x = minx; x <= maxx; x++) {
+          const px = x + 0.5, py = y + 0.5
+          const w0 = ((pts[1][1] - pts[2][1]) * (px - pts[2][0]) + (pts[2][0] - pts[1][0]) * (py - pts[2][1])) / den
+          const w1 = ((pts[2][1] - pts[0][1]) * (px - pts[2][0]) + (pts[0][0] - pts[2][0]) * (py - pts[2][1])) / den
+          const w2 = 1 - w0 - w1
+          if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9) continue
+          const o = (y * iw + x) * 4
+          data[o] = lr; data[o + 1] = lg; data[o + 2] = lb; data[o + 3] = 255
+        }
+      }
+      actx4.putImageData(img, ix, iy)
+      console.log(`[Herosaver exact] lens disc texel stamp applied to "${dm.name}" (${dm._lensDiscTris.length} tris, rgb ${lr},${lg},${lb})`)
     }
   }
 
@@ -3460,6 +3591,24 @@ window.saveGlbExact = async () => {
       // Emissive map texels already carry colour/intensity (white factor);
       // scalar-only regions glow with their own paint colour.
       const rEmissive = emissiveMapUrl ? [1, 1, 1] : rpbr.emissive
+      // Per-region texel alpha (iter48): translucent zones (glasses
+      // lenses) inside an otherwise opaque mesh need BLEND even when
+      // the whole-mesh sampled mean is opaque.
+      let regionAlphaMean = sampledAlphaMean
+      if (croppedBase && dm.colorRect && dm.baked.uvs && region.indices && region.indices.length) {
+        const rStep = Math.max(3, Math.floor(region.indices.length / 1500) * 3)
+        let rSum = 0, rN = 0
+        for (let i = 0; i + 2 < region.indices.length; i += rStep) {
+          let u = 0; let v = 0
+          for (let c = 0; c < 3; c++) { const vi2 = region.indices[i + c] * 2; u += dm.baked.uvs[vi2]; v += dm.baked.uvs[vi2 + 1] }
+          u /= 3; v /= 3
+          const x = Math.min(AW - 1, Math.max(0, Math.floor((dm.colorRect[0] + u * dm.colorRect[2]) * AW)))
+          const y = Math.min(AH - 1, Math.max(0, Math.floor((dm.colorRect[1] + v * dm.colorRect[3]) * AH)))
+          rSum += atlasImageData[(y * AW + x) * 4 + 3]; rN++
+        }
+        if (rN) regionAlphaMean = rSum / rN
+      }
+      const regionAlphaLow = regionAlphaMean < 200
       // Map strength 0.15 (families export has no emissive at all and
       // reads correct): bake texels include broad dim washes that blow
       // out cyan/white in Blender at 0.4-1.0. 0.15 keeps saturated
@@ -3540,7 +3689,7 @@ window.saveGlbExact = async () => {
           // in splitGlassShellRegions) — inner wall depth-sorts behind
           // the outer wall instead of teeth-sorting over the lip, and
           // no backface diamonds. Wine stays outer-surface only.
-          alphaMode: surf === 'glass' ? (region.glassInner ? undefined : 'BLEND') : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
+          alphaMode: surf === 'glass' ? (region.glassInner ? undefined : 'BLEND') : ((rAlpha < 0.5 || meshAlphaLow || regionAlphaLow) ? 'BLEND' : undefined),
           doubleSide: surf === 'glass' ? false : undefined,
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
