@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Herosaver
 // @namespace    https://github.com/PopleZoo/Herosaver
-// @version      1.7.0
+// @version      1.8.0
 // @description  Save Configuration and STLs from websites using the THREE.JS framework
 // @author       reformagus
 // @homepageURL  https://github.com/PopleZoo/Herosaver
@@ -63,7 +63,7 @@
     const panel = document.createElement('div')
     panel.id = 'herosaver-panel'
     panel.style.cssText = [
-      'position:fixed', 'right:16px', 'bottom:16px', 'z-index:2147483647',
+      'position:fixed', 'left:16px', 'bottom:16px', 'width:212px', 'z-index:2147483647',
       'display:flex', 'flex-direction:column', 'gap:6px',
       'padding:10px', 'border-radius:10px',
       'background:rgba(17,24,39,0.92)', 'box-shadow:0 4px 16px rgba(0,0,0,0.35)',
@@ -95,6 +95,35 @@
     body.style.cssText = 'display:flex;flex-direction:column;gap:6px'
     panel.appendChild(body)
 
+    // Status line (iter47): the bundle dispatches 'herosaver-done' on
+    // document when a download starts, so the panel reports progress
+    // itself — no external bridge or console monitoring needed.
+    const statusEl = document.createElement('div')
+    statusEl.id = 'herosaver-status'
+    statusEl.style.cssText = 'font-size:11px;color:#9ca3af;line-height:1.35;min-height:28px;margin:2px 0 4px;word-break:break-word'
+    statusEl.textContent = 'Ready — exports download to your Downloads folder.'
+    panel.insertBefore(statusEl, body)
+
+    let exportTimer = null
+    const setBusy = busy => {
+      body.querySelectorAll('button').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '0.55' : '1' })
+    }
+    const startExport = (label, fn) => {
+      setBusy(true)
+      statusEl.textContent = `Exporting ${label}… keep this tab focused`
+      clearTimeout(exportTimer)
+      exportTimer = setTimeout(() => {
+        setBusy(false)
+        statusEl.textContent = 'No completion signal — check Downloads (or console F12 for errors)'
+      }, 90000)
+      run(fn)
+    }
+    document.addEventListener('herosaver-done', e => {
+      clearTimeout(exportTimer)
+      setBusy(false)
+      statusEl.textContent = String((e && e.detail) || 'Export complete')
+    })
+
     const makeBtn = (label, fn, primary) => {
       const b = document.createElement('button')
       b.textContent = label
@@ -103,13 +132,13 @@
         'padding:7px 12px', 'font-size:13px', 'font-weight:600', 'text-align:left',
         primary ? 'background:#2563eb' : 'background:#374151', 'color:#fff'
       ].join(';')
-      b.addEventListener('click', () => run(fn))
+      b.addEventListener('click', () => startExport(label, fn))
       return b
     }
 
-    // "Save STL" runs the cube-removing export (saveCleanStl).
-    body.appendChild(makeBtn('Save STL', 'saveCleanStl', true))
     body.appendChild(makeBtn('Save GLB', 'saveGlbFamilies', true))
+    // "Save STL" runs the cube-removing export (saveCleanStl).
+    body.appendChild(makeBtn('Save STL', 'saveCleanStl', false))
     body.appendChild(makeBtn('Save Textures', 'saveTextures', false))
     body.appendChild(makeBtn('Save JSON', 'saveJson', false))
 

@@ -13,6 +13,11 @@ import { skeletonKeyOf, planMerge, isWrongIsland, dedupePaintCandidates, physica
 // (GitHub's raw cache can serve a stale bundle for a few minutes).
 window.HEROSAVER_BUILD = 'direct-1'
 
+// Completion signal for the userscript panel status line (iter47):
+// dispatched after each export's download starts, so the panel can
+// report done without any external bridge/console monitoring.
+const hsNotify = msg => { try { document.dispatchEvent(new CustomEvent('herosaver-done', { detail: msg })) } catch (e) {} }
+
 // Export the character to a binary STL ArrayBuffer (the common starting point
 // for the STL/OBJ exports and the cube removal that both share).
 const exportSTLBuffer = subdivisions => {
@@ -27,7 +32,7 @@ const exportSTLBuffer = subdivisions => {
 }
 
 // export full scene as JSON (for debugging)
-window.saveJson = () => { refreshCharacter(); return saveAs(new Blob([JSON.stringify(window.CK.data.getJson())], { type: 'application/json;charset=utf-8' }), `${getName()}.json`) }
+window.saveJson = () => { refreshCharacter(); const name = `${getName()}.json`; saveAs(new Blob([JSON.stringify(window.CK.data.getJson())], { type: 'application/json;charset=utf-8' }), name); hsNotify('JSON saved: ' + name) }
 
 // Debug: validate the corrected bakeSkinnedVertex formula against the live shader.
 // Call debugSkin() in DevTools after loading herosaver.js to verify skinning output.
@@ -146,6 +151,7 @@ window.heroMeshes = () => {
 window.saveCleanStl = subdivisions => {
   const cleaned = removeCubeFromSTL(exportSTLBuffer(subdivisions))
   saveAs(new Blob([cleaned], { type: 'application/octet-stream' }), `${getName()}_clean.stl`)
+  hsNotify('STL saved: ' + getName() + '_clean.stl')
 }
 
 // File-name-safe character name (no spaces, so MTL `map_Kd` paths stay valid).
@@ -2522,6 +2528,7 @@ window.saveGlbExactV1 = async () => {
   if (droppedUnpainted.length) console.log(`[Herosaver exact v1] dropped ${droppedUnpainted.length} unnamed unpainted shell(s): ${droppedUnpainted.join(', ')}`)
   console.log(`[Herosaver exact v1] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
   saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_v1_exact.glb`)
+  hsNotify('GLB saved: ' + base + '_v1_exact.glb')
 }
 
 
@@ -3559,6 +3566,7 @@ window.saveGlbExact = async () => {
   if (droppedUnpainted.length) console.log(`[Herosaver exact] dropped ${droppedUnpainted.length} unnamed unpainted shell(s): ${droppedUnpainted.join(', ')}`)
   console.log(`[Herosaver exact] ${meshDatas.length} mesh(es): ${meshDatas.map(m => m.name).join(', ')}`)
   saveAs(new Blob([exportDirectGLB(meshDatas, { name: 'herosaver', rawYUp: true })], { type: 'model/gltf-binary' }), `${base}_v2_families.glb`)
+  hsNotify('GLB saved: ' + base + '_v2_families.glb')
 }
 
 window.saveGlbFamilies = window.saveGlbExact
@@ -3606,4 +3614,5 @@ window.saveTextures = async () => {
   if (occlusionTarget && occlusionTarget.texture && occlusionTarget.width) {
     saveTarget('occlusionAtlas', occlusionTarget, true)
   }
+  hsNotify('Textures saved')
 }
