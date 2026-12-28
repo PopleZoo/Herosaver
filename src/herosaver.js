@@ -1205,6 +1205,30 @@ const cropUrl = (src, rect, label, repackPhysical = false, normalizeEmissive = f
   return perSrc.get(key)
 }
 
+// Glass projected-decal texel fix (iter38): glassware atlas rects carry
+// the projected wine decal as saturated-red texels with alpha~0 (HF
+// composites it in-shader; the bake stores RGB + ~no alpha), and the
+// transparent gaps between UV shapes are near-black. Under a BLEND
+// material the wine texels vanish and gap interpolation holes show the
+// bowl's backface triangulation as diamond-shard facets. Fix in place:
+// red-dominant texels become opaque (the decal), near-black transparent
+// texels fill with the mean opaque colour (gap dilation). Coloured
+// transparent texels (true glass translucency) are left untouched.
+const fixGlassDecalTexels = imageData => {
+  const data = imageData.data
+  let sr = 0, sg = 0, sb = 0, n = 0
+  for (let k = 0; k < data.length; k += 4) {
+    if (data[k + 3] >= 200) { sr += data[k]; sg += data[k + 1]; sb += data[k + 2]; n++ }
+  }
+  if (!n) return
+  const mr = Math.round(sr / n), mg = Math.round(sg / n), mb = Math.round(sb / n)
+  for (let k = 0; k < data.length; k += 4) {
+    const r = data[k], g = data[k + 1], b = data[k + 2], a = data[k + 3]
+    if (r > 150 && g < 110 && b < 110 && r - g > 70) { data[k + 3] = 255; continue }
+    if (a < 128 && Math.max(r, g, b) < 24) { data[k] = mr; data[k + 1] = mg; data[k + 2] = mb; data[k + 3] = 255 }
+  }
+}
+
 const canvasIsBlack = el => {
   if (!el) return true
   const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data
@@ -2089,6 +2113,15 @@ window.saveGlbExactV1 = async () => {
     // where neighbouring rects bleed into each part at minification).
     const dmColorCanvas = colorCanvasFor(dm)
     const colorEl = hasUv ? cropCanvas(dmColorCanvas, dm.rect, 'color') : null
+    // Glass decal texel fix (iter38, see fixGlassDecalTexels): wine-red
+    // projected decal texels opaque + black gap fill, before any URL
+    // caching/sampling below. Idempotent on the shared cached crop.
+    if (colorEl && entries.some(e => e.surface === 'glass')) {
+      const gctx = colorEl.getContext('2d')
+      const gimg = gctx.getImageData(0, 0, colorEl.width, colorEl.height)
+      fixGlassDecalTexels(gimg)
+      gctx.putImageData(gimg, 0, 0)
+    }
     let baseImage = null
     let croppedBase = false
     dm._paintEntries = entries
@@ -2347,14 +2380,19 @@ window.saveGlbExactV1 = async () => {
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
+          // Glass regions render opaque (iter38): texel alpha now carries
+          // the wine decal opaquely after the gap/wine fix; a BLEND factor
+          // would wash it out and gap holes would shard the backfaces.
+          // The crystal normal map is likewise dropped for glass (its
+          // scalloped pattern read as diamond etching over the bowl).
+          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
           // on top of already-transparent texels would double-fade.
-          alpha: (rAlpha < 0.5 && (!croppedBase || cropAlphaMean > 200)) ? rAlpha : undefined,
+          alpha: surf === 'glass' ? undefined : ((rAlpha < 0.5 && (!croppedBase || cropAlphaMean > 200)) ? rAlpha : undefined),
           occlusion: occlusionUrl || undefined,
-          normalMap: normalUrl || undefined,
+          normalMap: surf === 'glass' ? undefined : (normalUrl || undefined),
           extras: {
             hfSurface: rpbr.surface || undefined,
             hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
@@ -2542,11 +2580,28 @@ window.saveGlbExact = async () => {
           }
         }
         if (!filledBlack) {
-          const mgn = 24
-          const msrcX = Math.min(mgn, sw * 0.25), msrcY = Math.min(mgn, sh * 0.25)
-          const mdx = msrcX * (p2.w / sw), mdy = msrcY * (p2.h / sh)
-          actx.drawImage(srcC, sx + msrcX, sy + msrcY, sw - 2 * msrcX, sh - 2 * msrcY, p2.x - mdx, p2.y - mdy, p2.w + 2 * mdx, p2.h + 2 * mdy)
-          actx.drawImage(srcC, sx, sy, sw, sh, p2.x, p2.y, p2.w, p2.h)
+          if (ents.some(e => e.surface === 'glass')) {
+            // Glass island via patched rect copy (iter38): drawing the
+            // source rect straight into the scaled island loses the
+            // alpha~1 wine-red decal texels to canvas premultiplication
+            // (they wash to pink/white). Fixing a ~1:1 copy first (wine
+            // opaque, black gaps filled) makes the island draw preserve
+            // them; gap fill also replaces the margin dilation here.
+            const tw = Math.max(1, Math.round(sw)), th = Math.max(1, Math.round(sh))
+            const tmp = document.createElement('canvas'); tmp.width = tw; tmp.height = th
+            const tctx = tmp.getContext('2d')
+            tctx.drawImage(srcC, sx, sy, sw, sh, 0, 0, tw, th)
+            const timg = tctx.getImageData(0, 0, tw, th)
+            fixGlassDecalTexels(timg)
+            tctx.putImageData(timg, 0, 0)
+            actx.drawImage(tmp, p2.x, p2.y, p2.w, p2.h)
+          } else {
+            const mgn = 24
+            const msrcX = Math.min(mgn, sw * 0.25), msrcY = Math.min(mgn, sh * 0.25)
+            const mdx = msrcX * (p2.w / sw), mdy = msrcY * (p2.h / sh)
+            actx.drawImage(srcC, sx + msrcX, sy + msrcY, sw - 2 * msrcX, sh - 2 * msrcY, p2.x - mdx, p2.y - mdy, p2.w + 2 * mdx, p2.h + 2 * mdy)
+            actx.drawImage(srcC, sx, sy, sw, sh, p2.x, p2.y, p2.w, p2.h)
+          }
         }
         dm.colorRect = [p2.x / AW, p2.y / AH, p2.w / AW, p2.h / AH]
       }
@@ -2557,6 +2612,23 @@ window.saveGlbExact = async () => {
       actx.drawImage(canvas, 0, 0)
       for (const dm of directMeshes) dm.colorRect = dm.rect
       console.warn('[Herosaver exact] atlas repack failed, falling back to HF layout')
+    }
+  }
+  // Glass island texel fix (iter38, see fixGlassDecalTexels): make the
+  // projected wine decal opaque red and fill black UV gaps so bowl
+  // interpolation holes cannot show backface shards (diamond etching).
+  {
+    const actx2 = atlasCanvas.getContext('2d')
+    for (const dm of directMeshes) {
+      if (!dm.colorRect || !dm.rect) continue
+      let isGlassIsland = false
+      try { isGlassIsland = meshPaintEntries(dm).some(e => e.surface === 'glass') } catch (e) {}
+      if (!isGlassIsland) continue
+      const ix = Math.max(0, Math.floor(dm.colorRect[0] * AW)), iy = Math.max(0, Math.floor(dm.colorRect[1] * AH))
+      const iw = Math.max(1, Math.min(AW - ix, Math.ceil(dm.colorRect[2] * AW))), ih = Math.max(1, Math.min(AH - iy, Math.ceil(dm.colorRect[3] * AH)))
+      const img = actx2.getImageData(ix, iy, iw, ih)
+      fixGlassDecalTexels(img)
+      actx2.putImageData(img, ix, iy)
     }
   }
 
@@ -3299,12 +3371,14 @@ window.saveGlbExact = async () => {
           // Damp sheen where the physical override raised roughness a
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
-          alphaMode: (rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined,
+          // Glass regions opaque (iter38): island wine texels are opaque
+          // red after the texel fix; BLEND/factor would wash them out.
+          alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
           // texture): glTF multiplies factor × texel, so passing alpha
           // on top of already-transparent texels would double-fade.
-          alpha: (rAlpha < 0.5 && sampledAlphaMean > 200 && sampledAlphaStd < 25 && islandAlphaStd < 25) ? rAlpha : undefined,
+          alpha: surf === 'glass' ? undefined : ((rAlpha < 0.5 && sampledAlphaMean > 200 && sampledAlphaStd < 25 && islandAlphaStd < 25) ? rAlpha : undefined),
           extras: {
             hfSurface: rpbr.surface || undefined,
             hfAlpha: rAlpha < 0.999 ? +rAlpha.toFixed(3) : undefined,
