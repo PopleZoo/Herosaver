@@ -1235,6 +1235,25 @@ const fixGlassDecalTexels = imageData => {
   }
 }
 
+// Glass alpha shaping (iter41): single-region glassware (wine glass)
+// must read as HeroForge glass — epoxy (HF glass renders as glossy
+// frosted solid): opaque texels at roughness 0.35 under clearcoat.
+// Any translucency (alpha < 1) shows the bowl backface triangulation
+// through the front wall as diamond shards, worse as alpha rises;
+// opaque epoxy is the closest stable match. Wine-decal
+// texels opaque, under one BLEND material.
+// Applied after fixGlassDecalTexels; non-red includes gap fills, so
+// transparency is uniform across the island and interpolation holes
+// cannot shard the backfaces.
+const shapeGlassAlpha = imageData => {
+  const data = imageData.data
+  for (let k = 0; k < data.length; k += 4) {
+    const r = data[k], g = data[k + 1], b = data[k + 2]
+    const isWine = r > 150 && g < 110 && b < 110 && r - g > 70
+    data[k + 3] = 255
+  }
+}
+
 // Glass decal band merge (iter39): a glass mesh's projected decal
 // (wine) tris are colour-assigned to a misc paint and shipped as a
 // separate prim whose boundary follows triangle edges — a sawtooth
@@ -2147,10 +2166,20 @@ window.saveGlbExactV1 = async () => {
     // Glass decal texel fix (iter38, see fixGlassDecalTexels): wine-red
     // projected decal texels opaque + black gap fill, before any URL
     // caching/sampling below. Idempotent on the shared cached crop.
+    // Alpha shaping (iter41) only for single-region glass meshes.
     if (colorEl && entries.some(e => e.surface === 'glass')) {
       const gctx = colorEl.getContext('2d')
       const gimg = gctx.getImageData(0, 0, colorEl.width, colorEl.height)
       fixGlassDecalTexels(gimg)
+      let singleGlass = entries.length === 1 && entries[0].surface === 'glass'
+      if (!singleGlass && entries.length > 1 && dm.name !== 'face' && dm.name !== 'faceUpper') {
+        try {
+          const regs0 = splitByPaint(dm, entries, dominantPaint(dm, entries) || entries[0])
+          const regs = regs0 ? mergeGlassDecalRegions(regs0) : null
+          singleGlass = !!(regs && regs.length === 1 && regs[0].entry && regs[0].entry.surface === 'glass')
+        } catch (e) {}
+      }
+      if (singleGlass) shapeGlassAlpha(gimg)
       gctx.putImageData(gimg, 0, 0)
     }
     let baseImage = null
@@ -2393,7 +2422,7 @@ window.saveGlbExactV1 = async () => {
           name: dm.name,
           image: baseImage || undefined,
           color: flatColor || undefined,
-          metallicRoughness: physicalUrl || undefined,
+          metallicRoughness: surf === 'glass' ? undefined : (physicalUrl || undefined),
           // Material factors restored to the gated-build values
           // (882be11-era, user-verified better textures in HDRI preview):
           // raw metallic/roughness texels at factor 1.0, sharp clearcoat,
@@ -2402,8 +2431,8 @@ window.saveGlbExactV1 = async () => {
           // variation and read as iffy/plastic textures — comparison of
           // the three exports' GLB JSON showed identical base texels, so
           // the difference was entirely these flattened factors.
-          metallic: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic),
-          roughness: physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness),
+          metallic: surf === 'glass' ? 0 : (physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.max(rpbr.metallic, 0.8) : Math.min(rpbr.metallic, 0.2)) : rpbr.metallic)),
+          roughness: surf === 'glass' ? 0.35 : (physicalUrl ? 1 : (stats ? (isMetalResponse ? Math.min(rpbr.roughness, 0.35) : Math.max(rpbr.roughness, 0.5)) : rpbr.roughness)),
           // Hair strands: no clearcoat + suppressed dielectric specular
           // (strand facets otherwise mirror the env as molten chrome;
           // HF shades hair matte with soft sheen only).
@@ -2412,11 +2441,11 @@ window.saveGlbExactV1 = async () => {
           sheen: sheenUrl || undefined,
           sheenColorFactor: sheenUrl ? sheenTint : undefined,
           sheenFactor: sheenUrl ? undefined : rpbr.sheen,
-          // Glass regions render opaque (iter38): texel alpha now carries
-          // the wine decal opaquely after the gap/wine fix; a BLEND factor
-          // would wash it out and gap holes would shard the backfaces.
-          // The crystal normal map is likewise dropped for glass (its
-          // scalloped pattern read as diamond etching over the bowl).
+          // Glass regions render as opaque epoxy (iter41): HF glass is a
+          // glossy frosted solid; any alpha < 1 shows backface
+          // triangulation diamonds through the bowl wall. Texels are
+          // shaped fully opaque for single-region glassware. The
+          // crystal normal map stays dropped for glass.
           alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (crop alpha mostly opaque, or no
@@ -3076,6 +3105,37 @@ window.saveGlbExact = async () => {
     return regs
   }
 
+  // Glass alpha shaping (iter41): single-region glass meshes (wine
+  // glass) get transparent bowl texels with opaque wine decal texels
+  // (see shapeGlassAlpha). Must run before sharedColorUrl below.
+  // Split glass meshes (hammer pane + frame) keep opaque texels.
+  {
+    const actx3 = atlasCanvas.getContext('2d')
+    for (const dm of directMeshes) {
+      if (!dm.colorRect || !dm.rect || !dm.baked || !dm.baked.indices || !dm.baked.indices.length) continue
+      if (dm.name === 'face' || dm.name === 'faceUpper') continue
+      let ents = null
+      try { ents = meshPaintEntries(dm) } catch (e) {}
+      if (!ents || !ents.some(e => e.surface === 'glass')) continue
+      let singleGlass = ents.length === 1 && ents[0].surface === 'glass'
+      if (!singleGlass && ents.length > 1) {
+        try {
+          const regs0 = splitByPaint(dm, ents, dominantPaint(dm, ents) || ents[0])
+          const regs = regs0 ? mergeGlassDecalRegions(regs0) : null
+          singleGlass = !!(regs && regs.length === 1 && regs[0].entry && regs[0].entry.surface === 'glass')
+        } catch (e) {}
+      }
+      if (!singleGlass) continue
+      const ix = Math.max(0, Math.floor(dm.colorRect[0] * AW)), iy = Math.max(0, Math.floor(dm.colorRect[1] * AH))
+      const iw = Math.max(1, Math.min(AW - ix, Math.ceil(dm.colorRect[2] * AW))), ih = Math.max(1, Math.min(AH - iy, Math.ceil(dm.colorRect[3] * AH)))
+      const img = actx3.getImageData(ix, iy, iw, ih)
+      fixGlassDecalTexels(img)
+      shapeGlassAlpha(img)
+      actx3.putImageData(img, ix, iy)
+      console.log(`[Herosaver exact] glass alpha shaping applied to "${dm.name}" (transparent bowl, opaque wine texels)`)
+    }
+  }
+
   // Families recipe (user-verified vs official families export): ONE
   // shared colour atlas sampled via KHR_texture_transform, scalar
   // metallic/roughness per paint region, no per-mesh MR/normal/occlusion
@@ -3403,14 +3463,16 @@ window.saveGlbExact = async () => {
           // Metallic falls back to face-sampled texel metalness when a
           // metal-surface paint def carries no metal value (paint_37:
           // def metal 0 but families scalar 0.3 from bake texels).
-          metallic: scalars.metallic,
-          roughness: scalars.roughness,
+          metallic: surf === 'glass' ? 0 : scalars.metallic,
+          roughness: surf === 'glass' ? 0.35 : scalars.roughness,
           clearcoat: rpbr.clearcoat,
           // Damp sheen where the physical override raised roughness a
           // lot: def sheen 1.0 on now-matte zones reads as plastic rim.
           sheenFactor: scalars.roughness > baseRoughness + 0.3 ? rpbr.sheen * 0.5 : rpbr.sheen,
-          // Glass regions opaque (iter38): island wine texels are opaque
-          // red after the texel fix; BLEND/factor would wash them out.
+          // Glass regions opaque epoxy (iter41): HF glass is a glossy
+          // frosted solid; alpha < 1 shows backface triangulation
+          // diamonds through the bowl wall. Texels shaped fully opaque
+          // in the island above (wine included).
           alphaMode: surf === 'glass' ? undefined : ((rAlpha < 0.5 || meshAlphaLow) ? 'BLEND' : undefined),
           // Explicit alpha factor only when the texture doesn't already
           // carry the transparency (surface texels mostly opaque, or no
